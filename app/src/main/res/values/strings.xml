@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">Hearth Chime</string>
+    <string name="quick_tile_label">Hearth Chime</string>
+    <string name="nav_clock">Clock</string>
+    <string name="nav_chimes">Chimes &amp; Sound</string>
+    <string name="nav_schedule">Schedule &amp; Nightstand</string>
+    <string name="nav_appearance">Appearance</string>
+    <string name="nav_changelog">Changelog</string>
+
+    <string name="chime_notification_channel_name">Clock Chimes</string>
+    <string name="chime_notification_channel_desc">Brief playback notification while scheduled grandfather clock chimes ring.</string>
+    <string name="chime_notification_title">Hearth Chime</string>
+    <string name="chime_notification_stop">Stop</string>
+
+    <string name="action_preview_chime">Preview</string>
+    <string name="action_stop_chime">Stop</string>
+    <string name="action_nightstand">Nightstand</string>
+    <string name="action_mute">Mute</string>
+    <string name="action_muted">Muted</string>
+    <string name="action_tick_tock">Tick-Tock</string>
+    <string name="action_exit_nightstand">Exit Nightstand</string>
+    <string name="action_enable_alarms">Allow Exact Chimes</string>
+    <string name="action_enable_notifications">Allow Notifications</string>
+    <string name="action_add_quick_tile">Add to Quick Settings</string>
+
+    <string name="cd_open_drawer">Open navigation menu</string>
+    <string name="cd_clock_dial">Antique heirloom grandfather clock dial</string>
+    <string name="cd_nightstand_clock">Nightstand clock display</string>
+    <string name="cd_chime_rods">Tubular chime rod visualizer</string>
+    <string name="cd_quiet_arc">Twenty four hour quiet hours schedule diagram</string>
+    <string name="cd_preview_melody">Preview selected melody</string>
+    <string name="cd_toggle_mute">Toggle mute for all clock sounds</string>
+    <string name="cd_toggle_tick">Toggle pendulum tick-tock sound</string>
+    <string name="cd_open_nightstand">Open keep screen on nightstand clock mode</string>
+    <string name="cd_close_nightstand">Close nightstand mode</string>
+</resources>

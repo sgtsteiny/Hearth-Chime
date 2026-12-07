@@ -1,0 +1,6 @@
+{
+  "name": "Hearth Chime",
+  "description": "An heirloom grandfather clock chime app with synthesized Westminster, Whittington, St. Michael, and Bim-Bam tubular bells, pitch customization, optional pendulum tick-tock, silent scheduling, Quick Settings tile, and Nightstand Always-On-Display modes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
