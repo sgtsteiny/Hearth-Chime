@@ -12,8 +12,8 @@ enum class ClockMelody(
 ) {
     WESTMINSTER(
         displayName = "Westminster",
-        heritageSubtitle = "Palace of Westminster · 4 Bells",
-        description = "The timeless four-note grandfather clock quarters heard in grand parlors worldwide.",
+        heritageSubtitle = "Classic Parlor · 4 Bells",
+        description = "Reworked authentic parlor grandfather clock quarters in pure E major with steady 3-beat phrase holds.",
         rodCount = 4
     ),
     WHITTINGTON(
@@ -33,6 +33,42 @@ enum class ClockMelody(
         heritageSubtitle = "Classic Parlor Mantel · 2 Chords",
         description = "Rich twin-chord mantel clock strikes with deep mahogany cabinet resonance.",
         rodCount = 4
+    ),
+    AVE_MARIA(
+        displayName = "Ave Maria",
+        heritageSubtitle = "Heritage Triple-Chime · 8 Bells",
+        description = "Graceful, lyrical grandfather clock melody beloved in classic European parlor clocks.",
+        rodCount = 8
+    ),
+    WINCHESTER(
+        displayName = "Winchester",
+        heritageSubtitle = "British Cathedral · 8 Bells",
+        description = "Regal eight-bell English cathedral quarter-hour peals with stately descending cadences.",
+        rodCount = 8
+    ),
+    CANTERBURY(
+        displayName = "Canterbury",
+        heritageSubtitle = "English Abbey · 4 Bells",
+        description = "Bright traditional four-bell abbey quarters in warm D major with crisp melodic intervals.",
+        rodCount = 4
+    ),
+    SHIPS_BELL(
+        displayName = "Ship's Bell",
+        heritageSubtitle = "Maritime Watch · Bronze Bell",
+        description = "Authentic nautical twin-bell watch cadence rung on a shimmering spun-bronze ship's bell.",
+        rodCount = 2
+    ),
+    SIMPLE_GONG(
+        displayName = "Simple Gong",
+        heritageSubtitle = "Pure Resonance · Single Gong",
+        description = "Unhurried, warm cathedral gong strikes with no melody—a soft single bell on quarters and deep hourly count.",
+        rodCount = 1
+    ),
+    BLACK_FOREST_CUCKOO(
+        displayName = "Black Forest Cuckoo",
+        heritageSubtitle = "German Alpine Chalet · Bellows & Gong",
+        description = "Authentic wooden bellows cuckoo calls paired with a warm coiled gong—and transforms the main clock into a chalet cuckoo clock.",
+        rodCount = 2
     );
 
     companion object {

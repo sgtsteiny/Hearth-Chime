@@ -30,7 +30,7 @@ fun ChimeRodVisualizer(
     modifier: Modifier = Modifier
 ) {
     val palette = HearthTheme.palette
-    val count = rodCount.coerceIn(4, 8)
+    val count = rodCount.coerceIn(1, 8)
     val glowValues = List(count) { idx ->
         val isStruck = isPlaying && activeRodIndex == idx
         animateFloatAsState(
@@ -59,15 +59,18 @@ fun ChimeRodVisualizer(
             cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
         )
 
-        val slotWidth = size.width / count
-        val rodWidth = (slotWidth * 0.34f).coerceIn(5.dp.toPx(), 10.dp.toPx())
+        val effectiveSlots = count.coerceAtLeast(4)
+        val slotWidth = size.width / effectiveSlots
+        val totalSpan = slotWidth * count
+        val startOffset = (size.width - totalSpan) / 2f
+        val rodWidth = (slotWidth * 0.34f).coerceIn(6.dp.toPx(), 12.dp.toPx())
         val maxRodLen = size.height - barTopY - 4.dp.toPx()
 
         for (i in 0 until count) {
-            val fraction = 1f - (i.toFloat() / count.toFloat()) * 0.42f
+            val fraction = if (count == 1) 0.92f else 1f - (i.toFloat() / count.toFloat()) * 0.38f
             val glow = glowValues[i]
             val rodLen = maxRodLen * fraction + (glow * 3.dp.toPx())
-            val x = slotWidth * i + (slotWidth - rodWidth) / 2f
+            val x = startOffset + slotWidth * i + (slotWidth - rodWidth) / 2f
 
             if (glow > 0.05f) {
                 drawRoundRect(

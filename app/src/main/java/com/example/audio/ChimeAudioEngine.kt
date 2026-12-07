@@ -6,7 +6,6 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.SoundPool
-import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import com.example.model.ChimeQuarter
 import com.example.model.ClockMelody
@@ -44,23 +43,24 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
- * Physical-modeling 48 kHz Stereo PCM synthesizer for antique brass tubular bells,
- * resonant grandfather clock hour strikes, and ultra-lightweight SoundPool mechanical tick-tocks.
+ * Physical-modeling 48 kHz Stereo PCM synthesizer for pure-tuned antique brass tubular bells,
+ * maritime spun-bronze ship's bells, resonant cathedral gongs, wooden Black Forest cuckoo pipes,
+ * and ultra-lightweight SoundPool mechanical tick-tocks.
  *
- * Audio quality & battery highlights:
- * - Phone-speaker-present brass harmonics + smooth soft-knee mastering limiter (~0.96 FS ceiling)
- *   for noticeably louder, richer room audibility with zero clipping or crackling
- * - Optional Chime Boost via Android's native LoudnessEnhancer attached to the Notification stream
- * - 120ms silent lead-in, 20ms cosine-squared attack, 400ms raised-cosine release, click-free stereo reflections
- * - Settings-keyed disk WAV cache (bounded LRU) so scheduled quarter-hour wakeups skip heavy CPU synthesis
- * - Reusable SoundPool for tick-tock playback (zero per-second AudioTrack allocations or sleeping IO threads)
+ * Audio quality & volume highlights (v5.1):
+ * - Volume-independent unity-level WAV rendering & caching + real-time MediaPlayer.setVolume()
+ *   with a true squared perceptual curve (~40 dB range from 10% whisper to 100% full).
+ * - Zero-distortion O(N) stereo-linked lookahead envelope limiter replacing static tanh waveshaping
+ *   and hardware LoudnessEnhancer (eliminates roughness, buzzing, and pumping at max volume).
+ * - Pure harmonic bell voicing (no off-pitch 2.756x partial) + warm phone-speaker clarity Boost.
+ * - 120ms silent lead-in, silky cosine-squared attacks, smooth stereo parlor reflections.
+ * - Reusable SoundPool for tick-tock playback (Media channel) while chimes stay locked to Notification.
  */
 object ChimeAudioEngine {
 
     private const val SAMPLE_RATE = 48000
-    private const val RENDER_CACHE_VERSION = "v5"
-    private const val MAX_CACHED_WAVS = 14
-    private const val BOOST_TARGET_GAIN_MB = 850 // +8.5 dB via native LoudnessEnhancer
+    private const val RENDER_CACHE_VERSION = "v6"
+    private const val MAX_CACHED_WAVS = 16
 
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -74,7 +74,12 @@ object ChimeAudioEngine {
     private var activeChimeJob: Job? = null
     private var activeVisualizerJob: Job? = null
     private var activeMediaPlayer: MediaPlayer? = null
-    private var activeLoudnessEnhancer: LoudnessEnhancer? = null
+
+    @Volatile
+    private var liveChimeVolume: Float = 0.85f
+
+    @Volatile
+    private var legacyCacheCleaned: Boolean = false
 
     // Reusable low-overhead SoundPool for mechanical tick-tock beats
     private val tickPoolLock = Any()
@@ -87,6 +92,32 @@ object ChimeAudioEngine {
     private var tickPreviewJob: Job? = null
 
     fun isPlayingChime(): Boolean = _playbackState.value.isPlaying
+
+    /**
+     * Perceptual volume mapping (squared power law):
+     * 100% -> 1.00 (0 dB), 50% -> 0.25 (-12 dB, ~half as loud), 10% -> 0.01 (-40 dB, soft whisper).
+     */
+    fun perceptualVolumeGain(volume: Float): Float {
+        val v = volume.coerceIn(0.05f, 1.0f)
+        return (v * v).coerceIn(0.01f, 1.0f)
+    }
+
+    /**
+     * Immediately updates volume on any currently ringing chime (live slider feedback).
+     */
+    fun updateLiveChimeVolume(volume: Float) {
+        val clamped = volume.coerceIn(0.1f, 1.0f)
+        liveChimeVolume = clamped
+        val gain = perceptualVolumeGain(clamped)
+        synchronized(playerLock) {
+            activeMediaPlayer?.let { mp ->
+                try {
+                    mp.setVolume(gain, gain)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
 
     fun stopChime() {
         val newSession = playbackSessionCounter.incrementAndGet()
@@ -186,9 +217,9 @@ object ChimeAudioEngine {
     }
 
     /**
-     * Plays a single crisp tubular-bell reference tone when the user adjusts pitch, boost, or acoustics.
+     * Plays a single crisp reference tone (or cuckoo call) when adjusting pitch, boost, acoustics, or volume.
      */
-    fun playReferenceTone(context: Context, settings: ClockSettings) {
+    fun playReferenceTone(context: Context, settings: ClockSettings, label: String? = null) {
         val sessionId = beginNewSession()
         val job = engineScope.launch {
             val events = MelodyLibrary.buildReferenceTone(settings.selectedMelody)
@@ -203,7 +234,7 @@ object ChimeAudioEngine {
                 chimeBoostEnabled = settings.chimeBoostEnabled,
                 acoustics = settings.acoustics,
                 totalHourStrikes = 0,
-                statusLabel = if (settings.chimeBoostEnabled) "Boosted tone preview" else "Tuning preview",
+                statusLabel = label ?: if (settings.chimeBoostEnabled) "Boosted tone preview" else "Tone preview",
                 cacheKey = null
             )
         }
@@ -225,7 +256,6 @@ object ChimeAudioEngine {
         val appCtx = context.applicationContext
         tickPreviewJob = engineScope.launch {
             ensureTickPoolLoaded(appCtx, style)
-            // Small wait on first load so SoundPool finishes decoding before audition
             delay(80L)
             if (isActive && !isPlayingChime()) {
                 playTickTockStep(appCtx, style = style, isTick = true, volume = volume)
@@ -243,7 +273,7 @@ object ChimeAudioEngine {
      */
     fun playTickTockStep(context: Context, style: TickTockStyle, isTick: Boolean, volume: Float) {
         if (isPlayingChime() || volume <= 0.01f) return
-        val gain = volume.coerceIn(0.05f, 1.0f)
+        val gain = perceptualVolumeGain(volume).coerceIn(0.02f, 1.0f)
 
         val playedImmediately = synchronized(tickPoolLock) {
             val pool = tickSoundPool
@@ -262,7 +292,6 @@ object ChimeAudioEngine {
         }
         if (playedImmediately) return
 
-        // First-time or style-switch lazy load on background IO thread (plays cleanly once loaded)
         val appCtx = context.applicationContext
         engineScope.launch(Dispatchers.IO) {
             ensureTickPoolLoaded(appCtx, style)
@@ -341,31 +370,8 @@ object ChimeAudioEngine {
 
     private fun stopActiveMediaPlayerLocked() {
         synchronized(playerLock) {
-            activeLoudnessEnhancer?.let { fx ->
-                try {
-                    fx.enabled = false
-                } catch (_: Exception) {
-                }
-                try {
-                    fx.release()
-                } catch (_: Exception) {
-                }
-            }
-            activeLoudnessEnhancer = null
-
             activeMediaPlayer?.let { mp ->
-                try {
-                    mp.setVolume(0f, 0f)
-                } catch (_: Exception) {
-                }
-                try {
-                    if (mp.isPlaying) mp.stop()
-                } catch (_: Exception) {
-                }
-                try {
-                    mp.release()
-                } catch (_: Exception) {
-                }
+                releaseMediaPlayer(mp)
             }
             activeMediaPlayer = null
         }
@@ -402,7 +408,12 @@ object ChimeAudioEngine {
             "${settings.selectedMelody.displayName} · ${quarter.displayLabel}"
         }
 
-        val effectiveHour = if (includeHourStrikes) hour12.coerceIn(1, 12) else 0
+        val effectiveStrikes = events.count { it.isHourStrike }
+        val effectiveHour = if (quarter == ChimeQuarter.ON_THE_HOUR && (includeHourStrikes || settings.selectedMelody == ClockMelody.SHIPS_BELL)) {
+            hour12.coerceIn(1, 12)
+        } else {
+            0
+        }
         val cacheKey = buildChimeCacheKey(
             settings = settings,
             quarter = quarter,
@@ -421,12 +432,15 @@ object ChimeAudioEngine {
             volume = settings.volume,
             chimeBoostEnabled = settings.chimeBoostEnabled,
             acoustics = settings.acoustics,
-            totalHourStrikes = effectiveHour,
+            totalHourStrikes = effectiveStrikes,
             statusLabel = label,
             cacheKey = cacheKey
         )
     }
 
+    /**
+     * Volume-independent cache key: one unity-level WAV serves all volume settings cleanly.
+     */
     private fun buildChimeCacheKey(
         settings: ClockSettings,
         quarter: ChimeQuarter,
@@ -436,17 +450,27 @@ object ChimeAudioEngine {
     ): String {
         val pitchKey = (settings.pitchSemitones * 10f).roundToInt()
         val tempoKey = (settings.chimeTempo * 100f).roundToInt()
-        val volKey = (settings.volume * 100f).roundToInt()
         val boostKey = if (settings.chimeBoostEnabled) 1 else 0
         val melFlag = if (includeMelody) 1 else 0
         val strFlag = if (includeHourStrikes) 1 else 0
-        return "${RENDER_CACHE_VERSION}_${settings.selectedMelody.name}_${quarter.name}_h${effectiveHour}_m${melFlag}_s${strFlag}_p${pitchKey}_t${tempoKey}_v${volKey}_b${boostKey}_${settings.acoustics.name}.wav"
+        return "${RENDER_CACHE_VERSION}_${settings.selectedMelody.name}_${quarter.name}_h${effectiveHour}_m${melFlag}_s${strFlag}_p${pitchKey}_t${tempoKey}_b${boostKey}_${settings.acoustics.name}.wav"
     }
 
     private fun pruneCacheDir(cacheDir: File, keepFile: File) {
         val files = cacheDir.listFiles()?.filter { it.isFile && it.name.endsWith(".wav") } ?: return
-        if (files.size <= MAX_CACHED_WAVS) return
-        files.sortedByDescending { it.lastModified() }
+        // Clean legacy pre-v6 WAVs so older rough/distorted renders never linger on disk
+        if (!legacyCacheCleaned) {
+            legacyCacheCleaned = true
+            files.filter { !it.name.startsWith("${RENDER_CACHE_VERSION}_") }.forEach { legacy ->
+                try {
+                    legacy.delete()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        val currentFiles = cacheDir.listFiles()?.filter { it.isFile && it.name.endsWith(".wav") } ?: return
+        if (currentFiles.size <= MAX_CACHED_WAVS) return
+        currentFiles.sortedByDescending { it.lastModified() }
             .drop(MAX_CACHED_WAVS)
             .forEach { old ->
                 if (old.absolutePath != keepFile.absolutePath) {
@@ -474,6 +498,8 @@ object ChimeAudioEngine {
     ) = withContext(Dispatchers.Default) {
         if (playbackSessionCounter.get() != sessionId) return@withContext
 
+        liveChimeVolume = volume.coerceIn(0.1f, 1.0f)
+
         _playbackState.value = PlaybackState(
             isPlaying = true,
             activeMelody = melody,
@@ -484,8 +510,6 @@ object ChimeAudioEngine {
             statusLabel = statusLabel
         )
 
-        // Generous 120ms silent lead-in lets phone speaker amplifiers & Bluetooth/AudioFlinger
-        // wake up completely silently before the first tubular bell begins to swell.
         val leadInMs = 120L
         val appCache = context.applicationContext.cacheDir
         val chimeCacheDir = File(appCache, "chime_cache").apply { mkdirs() }
@@ -501,13 +525,11 @@ object ChimeAudioEngine {
         var localVisualizerJob: Job? = null
 
         try {
-            // Fast path: reuse disk-cached rendered WAV on repeated scheduled quarter-hour wakeups
             val needsRender = isTempFile || !wavFile.exists() || wavFile.length() < 1024L
             if (needsRender) {
                 val stereoPcm = renderStereoPolyphonicSequence(
                     events = events,
                     pitchSemitones = pitchSemitones,
-                    volume = volume,
                     chimeBoostEnabled = chimeBoostEnabled,
                     acoustics = acoustics,
                     leadInMs = leadInMs,
@@ -540,6 +562,7 @@ object ChimeAudioEngine {
                 if (!isActive || playbackSessionCounter.get() != sessionId) return@withLock
 
                 focusRequest = requestAudioFocus(audioManager)
+                val initialGain = perceptualVolumeGain(liveChimeVolume)
                 val mediaPlayer = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
@@ -549,39 +572,24 @@ object ChimeAudioEngine {
                     )
                     setDataSource(wavFile.absolutePath)
                     prepare()
-                }
-
-                // Optional hardware-assisted Chime Boost via Android LoudnessEnhancer (Notification stream)
-                val loudnessEnhancer: LoudnessEnhancer? = if (chimeBoostEnabled) {
-                    try {
-                        LoudnessEnhancer(mediaPlayer.audioSessionId).apply {
-                            setTargetGain(BOOST_TARGET_GAIN_MB)
-                            enabled = true
-                        }
-                    } catch (_: Exception) {
-                        null
-                    }
-                } else {
-                    null
+                    setVolume(initialGain, initialGain)
                 }
 
                 synchronized(playerLock) {
                     if (playbackSessionCounter.get() != sessionId) {
-                        try {
-                            loudnessEnhancer?.release()
-                        } catch (_: Exception) {
-                        }
-                        try {
-                            mediaPlayer.release()
-                        } catch (_: Exception) {
-                        }
+                        releaseMediaPlayer(mediaPlayer)
                         return@withLock
                     }
                     activeMediaPlayer = mediaPlayer
-                    activeLoudnessEnhancer = loudnessEnhancer
+                    // Re-apply latest live volume in case slider moved during MediaPlayer.prepare()
+                    val latestGain = perceptualVolumeGain(liveChimeVolume)
+                    try {
+                        mediaPlayer.setVolume(latestGain, latestGain)
+                    } catch (_: Exception) {
+                    }
                 }
 
-                // Start UI chime-rod visualizers aligned with the lead-in offset
+                // Sync rod/cuckoo visualizers with the audio lead-in
                 localVisualizerJob = engineScope.launch {
                     val startedAt = System.currentTimeMillis() + leadInMs
                     for (event in events) {
@@ -606,7 +614,6 @@ object ChimeAudioEngine {
                     }
                 }
 
-                // Play using native Android MediaPlayer and suspend until completion or cancellation
                 suspendCancellableCoroutine<Unit> { cont ->
                     mediaPlayer.setOnCompletionListener {
                         if (cont.isActive) cont.resume(Unit)
@@ -618,9 +625,8 @@ object ChimeAudioEngine {
                     cont.invokeOnCancellation {
                         synchronized(playerLock) {
                             if (activeMediaPlayer === mediaPlayer) {
-                                releasePlayerAndFx(mediaPlayer, activeLoudnessEnhancer)
+                                releaseMediaPlayer(mediaPlayer)
                                 activeMediaPlayer = null
-                                activeLoudnessEnhancer = null
                             }
                         }
                     }
@@ -633,9 +639,8 @@ object ChimeAudioEngine {
 
                 synchronized(playerLock) {
                     if (activeMediaPlayer === mediaPlayer) {
-                        releasePlayerAndFx(mediaPlayer, activeLoudnessEnhancer)
+                        releaseMediaPlayer(mediaPlayer)
                         activeMediaPlayer = null
-                        activeLoudnessEnhancer = null
                     }
                 }
             }
@@ -655,15 +660,7 @@ object ChimeAudioEngine {
         }
     }
 
-    private fun releasePlayerAndFx(mediaPlayer: MediaPlayer, fx: LoudnessEnhancer?) {
-        try {
-            fx?.enabled = false
-        } catch (_: Exception) {
-        }
-        try {
-            fx?.release()
-        } catch (_: Exception) {
-        }
+    private fun releaseMediaPlayer(mediaPlayer: MediaPlayer) {
         try {
             mediaPlayer.setVolume(0f, 0f)
         } catch (_: Exception) {
@@ -679,20 +676,21 @@ object ChimeAudioEngine {
     }
 
     /**
-     * Renders an overlapping polyphonic tubular-bell sequence into mastered 48 kHz 16-bit Stereo PCM.
+     * Renders an overlapping polyphonic bell/cuckoo sequence into unity-level, studio-clean
+     * 48 kHz 16-bit Stereo PCM.
      *
-     * Loudness & crackle-prevention guarantees:
-     * 1. Speaker-present brass harmonic balance (rich 800 Hz - 3.5 kHz partials + warm low hum)
-     *    so smartphone speakers project clearly across a room.
-     * 2. Separate dry-to-wet stereo early reflections summed across the ENTIRE timeline from 0.0.
-     * 3. 20ms cosine-squared attack + 400ms raised-cosine release + 120ms silent lead-in.
-     * 4. Analytic soft-knee mastering limiter (smooth tanh transfer curve normalized to 0.96 FS)
-     *    raising average loudness by +6 to +9 dB cleanly with mathematically zero digital clipping.
+     * Key v5.1 fidelity upgrades:
+     * 1. Pure harmonic bell tuning (0.5x, 1x, 2x, 3x, 4x) with NO off-pitch 2.756x partial.
+     * 2. Dedicated timbres for Tubular Bells, Cathedral Gongs, Maritime Bronze Ship's Bells,
+     *    and Black Forest Wooden Bellows Cuckoo Pipes.
+     * 3. Warm speaker-clarity Chime Boost (lifts consonant octave/twelfth harmonics and trims
+     *    tiny-speaker sub-bass excursion) with ZERO waveshaping roughness.
+     * 4. O(N) stereo-linked lookahead smooth envelope limiter (-1.2 dBFS normal / -0.8 dBFS boost)
+     *    preserving mathematically pure sine waves across all volumes.
      */
     private fun renderStereoPolyphonicSequence(
         events: List<BellStrikeEvent>,
         pitchSemitones: Float,
-        volume: Float,
         chimeBoostEnabled: Boolean,
         acoustics: RoomAcoustics,
         leadInMs: Long,
@@ -706,85 +704,237 @@ object ChimeAudioEngine {
 
         val leadInSamples = ((leadInMs * SAMPLE_RATE) / 1000L).toInt()
         val leadOutSamples = (0.18 * SAMPLE_RATE).toInt()
-        val bodyMs = events.maxOf { it.startMs + (it.durationMs * decayScale).toLong() } + 200L
+        val bodyMs = events.maxOf { ev ->
+            val evScale = if (ev.timbre == BellTimbre.CUCKOO_PIPE) 1.0 else decayScale
+            ev.startMs + (ev.durationMs * evScale).toLong()
+        } + 260L
         val bodySamples = ((bodyMs * SAMPLE_RATE) / 1000L).toInt().coerceAtLeast(SAMPLE_RATE / 2)
         val totalFrames = leadInSamples + bodySamples + leadOutSamples
 
         val dryBuffer = DoubleArray(totalFrames)
-        val attackSamples = (0.020 * SAMPLE_RATE).toInt().coerceAtLeast(1)
+        val defaultAttackSamples = (0.018 * SAMPLE_RATE).toInt().coerceAtLeast(1)
 
-        // Speaker-friendly brass overtone presence (extra upper-mid clarity when Chime Boost is ON)
-        val p2Weight = if (chimeBoostEnabled) 0.50 else 0.40
-        val p3Weight = if (chimeBoostEnabled) 0.30 else 0.23
-        val p4Weight = if (chimeBoostEnabled) 0.18 else 0.13
-        val p5Weight = if (chimeBoostEnabled) 0.09 else 0.06
+        // Consonant harmonic presence — warm speaker clarity lift when Chime Boost is ON
+        val octaveBoost = if (chimeBoostEnabled) 1.24 else 1.0
+        val twelfthBoost = if (chimeBoostEnabled) 1.32 else 1.0
+        val subBassTrim = if (chimeBoostEnabled) 0.78 else 1.0
 
         for (event in events) {
             if (playbackSessionCounter.get() != sessionId) return ShortArray(0)
 
             val startSample = leadInSamples + ((event.startMs * SAMPLE_RATE) / 1000L).toInt()
-            val durSamples = ((event.durationMs * decayScale * SAMPLE_RATE) / 1000L).toInt()
-                .coerceAtLeast(attackSamples * 4)
+            val evDecayScale = if (event.timbre == BellTimbre.CUCKOO_PIPE) 1.0 else decayScale
+            val durSamples = ((event.durationMs * evDecayScale * SAMPLE_RATE) / 1000L).toInt()
+                .coerceAtLeast(defaultAttackSamples * 3)
             val endSample = minOf(leadInSamples + bodySamples, startSample + durSamples)
             val actualLen = endSample - startSample
             if (actualLen <= 0) continue
 
-            val releaseSamples = minOf(actualLen / 3, (0.40 * SAMPLE_RATE).toInt()).coerceAtLeast(1)
-            val releaseStartIdx = actualLen - releaseSamples
             val noteCountScale = 1.0 / event.frequenciesHz.size.toDouble().pow(0.55)
+            val amp = event.amplitude.toDouble() * noteCountScale
 
-            for (baseFreq in event.frequenciesHz) {
-                val f0 = baseFreq * pitchRatio
-                val wHum = 2.0 * PI * (f0 * 0.5) / SAMPLE_RATE
-                val w1 = 2.0 * PI * f0 / SAMPLE_RATE
-                val w2 = 2.0 * PI * (f0 * 2.0012) / SAMPLE_RATE
-                val w3 = 2.0 * PI * (f0 * 2.756) / SAMPLE_RATE
-                val w4 = 2.0 * PI * (f0 * 4.07) / SAMPLE_RATE
-                val w5 = 2.0 * PI * (f0 * 5.404) / SAMPLE_RATE
+            when (event.timbre) {
+                BellTimbre.CUCKOO_PIPE -> {
+                    // Authentic wooden Black Forest bellows flute pipe ("Cuck-oo!")
+                    val pipeAttack = minOf(actualLen / 4, (0.022 * SAMPLE_RATE).toInt()).coerceAtLeast(1)
+                    val pipeRelease = minOf(actualLen / 3, (0.068 * SAMPLE_RATE).toInt()).coerceAtLeast(1)
+                    val releaseStart = actualLen - pipeRelease
 
-                val dHum = 0.88 / decayScale
-                val d1 = (if (event.isHourStrike) 0.96 else 1.24) / decayScale
-                val d2 = 2.05 / decayScale
-                val d3 = 3.8 / decayScale
-                val d4 = 5.8 / decayScale
-                val d5 = 8.6 / decayScale
+                    for (baseFreq in event.frequenciesHz) {
+                        val f0 = baseFreq * pitchRatio
+                        val w1 = 2.0 * PI * f0 / SAMPLE_RATE
+                        val w2 = 2.0 * PI * (f0 * 2.0) / SAMPLE_RATE
+                        val w3 = 2.0 * PI * (f0 * 3.0) / SAMPLE_RATE
+                        val wBreath = 2.0 * PI * (f0 * 2.52) / SAMPLE_RATE
 
-                val humWeight = (if (event.isHourStrike) 0.22 else 0.13) + warmth * 0.08
-                val amp = event.amplitude.toDouble() * noteCountScale
+                        var phase1 = 0.0
+                        for (s in startSample until endSample) {
+                            val i = s - startSample
+                            val t = i.toDouble() / SAMPLE_RATE
 
-                for (s in startSample until endSample) {
-                    val i = s - startSample
-                    val t = i.toDouble() / SAMPLE_RATE
+                            // Subtle organic bellows pressure pitch-settling in first 35ms
+                            val pitchGlide = 1.0 - 0.014 * exp(-t * 85.0)
+                            phase1 += w1 * pitchGlide
 
-                    // Silky 20ms cosine-squared attack (zero value & zero slope at start)
-                    val attackEnv = if (i < attackSamples) {
-                        val a = sin(0.5 * PI * i / attackSamples)
-                        a * a
-                    } else 1.0
+                            val attackEnv = if (i < pipeAttack) {
+                                val a = sin(0.5 * PI * i / pipeAttack)
+                                a * a
+                            } else 1.0
 
-                    // Silky 400ms raised-cosine release (zero value & zero slope at end)
-                    val releaseEnv = if (i >= releaseStartIdx) {
-                        val r = (i - releaseStartIdx).toDouble() / releaseSamples
-                        0.5 * (1.0 + cos(PI * r))
-                    } else 1.0
+                            val releaseEnv = if (i >= releaseStart) {
+                                val r = (i - releaseStart).toDouble() / pipeRelease
+                                0.5 * (1.0 + cos(PI * r))
+                            } else 1.0
 
-                    val tone =
-                        humWeight * sin(wHum * i) * exp(-t * dHum) +
-                        0.78 * sin(w1 * i) * exp(-t * d1) +
-                        p2Weight * sin(w2 * i) * exp(-t * d2) +
-                        p3Weight * sin(w3 * i) * exp(-t * d3) +
-                        p4Weight * sin(w4 * i) * exp(-t * d4) +
-                        p5Weight * sin(w5 * i) * exp(-t * d5)
+                            // Gentle bellows air swell across the sustained note
+                            val sustainContour = 0.90 + 0.10 * sin(PI * (i.toDouble() / actualLen))
+                            // Warm hollow wooden flue pipe overtones (predominantly fundamental + soft 2nd/3rd)
+                            val chiff = 0.06 * sin(wBreath * i) * exp(-t * 58.0)
+                            val tone =
+                                0.88 * sin(phase1) +
+                                (0.14 * octaveBoost) * sin(w2 * i) +
+                                (0.085 * twelfthBoost) * sin(w3 * i) +
+                                chiff
 
-                    val beat = 1.0 + 0.024 * sin(2.0 * PI * 1.8 * t)
-                    dryBuffer[s] += tone * attackEnv * releaseEnv * beat * amp
+                            dryBuffer[s] += tone * attackEnv * releaseEnv * sustainContour * amp
+                        }
+                    }
+                }
+
+                BellTimbre.CUCKOO_GONG -> {
+                    // Warm wooden-cabinet coiled wire gong resonating softly under hourly cuckoo calls
+                    val attackSamples = (0.016 * SAMPLE_RATE).toInt().coerceAtLeast(1)
+                    val releaseSamples = minOf(actualLen / 3, (0.36 * SAMPLE_RATE).toInt()).coerceAtLeast(1)
+                    val releaseStart = actualLen - releaseSamples
+
+                    for (baseFreq in event.frequenciesHz) {
+                        val f0 = baseFreq * pitchRatio
+                        val w1 = 2.0 * PI * f0 / SAMPLE_RATE
+                        val w2 = 2.0 * PI * (f0 * 2.0006) / SAMPLE_RATE
+                        val w3 = 2.0 * PI * (f0 * 3.0012) / SAMPLE_RATE
+
+                        val d1 = 1.65 / decayScale
+                        val d2 = 2.95 / decayScale
+                        val d3 = 5.2 / decayScale
+
+                        for (s in startSample until endSample) {
+                            val i = s - startSample
+                            val t = i.toDouble() / SAMPLE_RATE
+
+                            val attackEnv = if (i < attackSamples) {
+                                val a = sin(0.5 * PI * i / attackSamples)
+                                a * a
+                            } else 1.0
+                            val releaseEnv = if (i >= releaseStart) {
+                                val r = (i - releaseStart).toDouble() / releaseSamples
+                                0.5 * (1.0 + cos(PI * r))
+                            } else 1.0
+
+                            val tone =
+                                0.78 * sin(w1 * i) * exp(-t * d1) +
+                                (0.28 * octaveBoost) * sin(w2 * i) * exp(-t * d2) +
+                                (0.10 * twelfthBoost) * sin(w3 * i) * exp(-t * d3)
+
+                            dryBuffer[s] += tone * attackEnv * releaseEnv * amp
+                        }
+                    }
+                }
+
+                BellTimbre.SHIPS_BRONZE_BELL -> {
+                    // Bright spun-bronze maritime ship's bell with shimmering metallic chime clarity
+                    val attackSamples = (0.006 * SAMPLE_RATE).toInt().coerceAtLeast(1)
+                    val releaseSamples = minOf(actualLen / 3, (0.35 * SAMPLE_RATE).toInt()).coerceAtLeast(1)
+                    val releaseStart = actualLen - releaseSamples
+
+                    for (baseFreq in event.frequenciesHz) {
+                        val f0 = baseFreq * pitchRatio
+                        val wHum = 2.0 * PI * (f0 * 0.5) / SAMPLE_RATE
+                        val w1 = 2.0 * PI * f0 / SAMPLE_RATE
+                        val wMinor = 2.0 * PI * (f0 * 1.198) / SAMPLE_RATE // Authentic bronze bell minor-third tierce
+                        val wFifth = 2.0 * PI * (f0 * 1.50) / SAMPLE_RATE
+                        val w2 = 2.0 * PI * (f0 * 2.002) / SAMPLE_RATE
+                        val w3 = 2.0 * PI * (f0 * 3.005) / SAMPLE_RATE
+
+                        val dHum = 1.05 / decayScale
+                        val d1 = 1.45 / decayScale
+                        val dMinor = 2.4 / decayScale
+                        val dFifth = 3.1 / decayScale
+                        val d2 = 2.9 / decayScale
+                        val d3 = 5.4 / decayScale
+
+                        for (s in startSample until endSample) {
+                            val i = s - startSample
+                            val t = i.toDouble() / SAMPLE_RATE
+
+                            val attackEnv = if (i < attackSamples) {
+                                val a = sin(0.5 * PI * i / attackSamples)
+                                a * a
+                            } else 1.0
+                            val releaseEnv = if (i >= releaseStart) {
+                                val r = (i - releaseStart).toDouble() / releaseSamples
+                                0.5 * (1.0 + cos(PI * r))
+                            } else 1.0
+
+                            val tone =
+                                (0.16 * subBassTrim) * sin(wHum * i) * exp(-t * dHum) +
+                                0.74 * sin(w1 * i) * exp(-t * d1) +
+                                0.16 * sin(wMinor * i) * exp(-t * dMinor) +
+                                0.15 * sin(wFifth * i) * exp(-t * dFifth) +
+                                (0.30 * octaveBoost) * sin(w2 * i) * exp(-t * d2) +
+                                (0.14 * twelfthBoost) * sin(w3 * i) * exp(-t * d3)
+
+                            val shimmer = 1.0 + 0.03 * sin(2.0 * PI * 3.4 * t)
+                            dryBuffer[s] += tone * attackEnv * releaseEnv * shimmer * amp
+                        }
+                    }
+                }
+
+                BellTimbre.TUBULAR_BELL, BellTimbre.HOUR_GONG -> {
+                    // Pure, in-tune antique tubular brass bells & resonant cathedral hour gongs
+                    val isGong = (event.timbre == BellTimbre.HOUR_GONG || event.isHourStrike)
+                    val attackSamples = (if (isGong) 0.022 else 0.016) * SAMPLE_RATE
+                    val attackInt = attackSamples.toInt().coerceAtLeast(1)
+                    val releaseSamples = minOf(actualLen / 3, (0.42 * SAMPLE_RATE).toInt()).coerceAtLeast(1)
+                    val releaseStart = actualLen - releaseSamples
+
+                    for (baseFreq in event.frequenciesHz) {
+                        val f0 = baseFreq * pitchRatio
+                        // Pure consonant harmonic series (0.5x hum, 1x fundamental, 2x octave, 3x twelfth, 4x double-octave)
+                        // Tiny natural brass detuning (< 0.04%) adds warmth without ANY sourness!
+                        val wHum = 2.0 * PI * (f0 * 0.5) / SAMPLE_RATE
+                        val w1 = 2.0 * PI * f0 / SAMPLE_RATE
+                        val w2 = 2.0 * PI * (f0 * 2.0004) / SAMPLE_RATE
+                        val w3 = 2.0 * PI * (f0 * 3.0008) / SAMPLE_RATE
+                        val w4 = 2.0 * PI * (f0 * 4.0014) / SAMPLE_RATE
+                        val wStrike = 2.0 * PI * (f0 * 5.002) / SAMPLE_RATE
+
+                        val dHum = (if (isGong) 0.85 else 1.05) / decayScale
+                        val d1 = (if (isGong) 0.94 else 1.22) / decayScale
+                        val d2 = (if (isGong) 1.75 else 2.10) / decayScale
+                        val d3 = (if (isGong) 3.10 else 3.85) / decayScale
+                        val d4 = 6.2 / decayScale
+                        val dStrike = 18.0 // Brief realistic hammer strike shimmer (~60ms)
+
+                        val humW = ((if (isGong) 0.24 else 0.14) + warmth * 0.06) * subBassTrim
+                        val p1W = 0.80
+                        val p2W = (if (isGong) 0.34 else 0.36) * octaveBoost
+                        val p3W = (if (isGong) 0.16 else 0.18) * twelfthBoost
+                        val p4W = 0.075 * octaveBoost
+                        val strikeW = 0.055
+
+                        for (s in startSample until endSample) {
+                            val i = s - startSample
+                            val t = i.toDouble() / SAMPLE_RATE
+
+                            val attackEnv = if (i < attackInt) {
+                                val a = sin(0.5 * PI * i / attackInt)
+                                a * a
+                            } else 1.0
+
+                            val releaseEnv = if (i >= releaseStart) {
+                                val r = (i - releaseStart).toDouble() / releaseSamples
+                                0.5 * (1.0 + cos(PI * r))
+                            } else 1.0
+
+                            val tone =
+                                humW * sin(wHum * i) * exp(-t * dHum) +
+                                p1W * sin(w1 * i) * exp(-t * d1) +
+                                p2W * sin(w2 * i) * exp(-t * d2) +
+                                p3W * sin(w3 * i) * exp(-t * d3) +
+                                p4W * sin(w4 * i) * exp(-t * d4) +
+                                strikeW * sin(wStrike * i) * exp(-t * dStrike)
+
+                            val beat = 1.0 + 0.018 * sin(2.0 * PI * 1.6 * t)
+                            dryBuffer[s] += tone * attackEnv * releaseEnv * beat * amp
+                        }
+                    }
                 }
             }
         }
 
         if (playbackSessionCounter.get() != sessionId) return ShortArray(0)
 
-        // Separate stereo left/right buffers with smooth, click-free parlor early reflections
+        // Stereo left/right buffers with smooth, click-free parlor early reflections
         val leftBuf = DoubleArray(totalFrames)
         val rightBuf = DoubleArray(totalFrames)
 
@@ -809,7 +959,7 @@ object ChimeAudioEngine {
             rightBuf[i] = r
         }
 
-        // Smooth master tail fade over the last 140ms before the silent lead-out padding
+        // Smooth master tail fade over the last 140ms before silent lead-out padding
         val activeEnd = leadInSamples + bodySamples
         val masterFadeLen = (0.14 * SAMPLE_RATE).toInt()
         val masterFadeStart = (activeEnd - masterFadeLen).coerceAtLeast(leadInSamples)
@@ -824,7 +974,7 @@ object ChimeAudioEngine {
             rightBuf[s] = 0.0
         }
 
-        // Measure peak and RMS across the active audio body for musical loudness mastering
+        // Measure active RMS & peak to choose gentle, distortion-free makeup gain
         var peakAbs = 0.0
         var sumSq = 0.0
         var activeSamples = 0L
@@ -838,41 +988,85 @@ object ChimeAudioEngine {
         }
 
         val rms = if (activeSamples > 0L) sqrt(sumSq / activeSamples) else 0.1
-        val targetRms = if (chimeBoostEnabled) 0.44 else 0.34
-        val rmsGain = if (rms > 1e-5) (targetRms / rms).coerceIn(0.6, 3.2) else 1.0
-        val peakCapGain = if (peakAbs > 1e-5) (if (chimeBoostEnabled) 2.55 else 1.85) / peakAbs else 1.0
-        val preLimiterGain = minOf(rmsGain, peakCapGain)
+        val ceiling = if (chimeBoostEnabled) 0.91 else 0.87
+        val targetRms = if (chimeBoostEnabled) 0.34 else 0.25
+        val rmsGain = if (rms > 1e-5) (targetRms / rms).coerceIn(0.45, if (chimeBoostEnabled) 3.1 else 2.2) else 1.0
+        // Cap pre-limiter peak so lookahead limiter never needs more than ~3.5-4.5 dB reduction (zero pumping!)
+        val maxPeakBudget = if (chimeBoostEnabled) 1.50 else 1.25
+        val peakCapGain = if (peakAbs > 1e-5) maxPeakBudget / peakAbs else 1.0
+        val preGain = minOf(rmsGain, peakCapGain)
 
-        // Smooth C-infinity soft-knee limiter (tanh) prevents all digital clipping while maximizing loudness
-        val limiterDrive = if (chimeBoostEnabled) 1.38 else 1.15
-        val limiterNorm = 1.0 / tanh(limiterDrive)
-        // Perceptual volume curve + generous 0.96 full-scale digital ceiling (-0.35 dBFS)
-        val masterGain = volume.coerceIn(0.1f, 1.0f).toDouble().pow(0.75) * 0.96
-
-        val interleaved = ShortArray(totalFrames * 2)
+        // Stereo-linked O(N) lookahead smooth envelope limiter (zero static waveshaping distortion!)
+        val scaledPeak = DoubleArray(totalFrames)
         for (i in 0 until totalFrames) {
-            val limL = tanh(leftBuf[i] * preLimiterGain * limiterDrive) * limiterNorm
-            val limR = tanh(rightBuf[i] * preLimiterGain * limiterDrive) * limiterNorm
-            val sl = (limL * masterGain * Short.MAX_VALUE).toInt()
+            val pl = abs(leftBuf[i]) * preGain
+            val pr = abs(rightBuf[i]) * preGain
+            scaledPeak[i] = if (pl >= pr) pl else pr
+        }
+
+        // Pass 1: Centered sliding-window maximum over [i - lookahead, i + lookahead] in O(N)
+        val lookahead = (0.010 * SAMPLE_RATE).toInt() // 10ms lookahead (480 samples)
+        val winMax = DoubleArray(totalFrames)
+        val deque = IntArray(totalFrames)
+        var head = 0
+        var tail = 0
+
+        // Seed initial [0 .. lookahead]
+        val initRight = minOf(totalFrames - 1, lookahead)
+        for (j in 0..initRight) {
+            val v = scaledPeak[j]
+            while (tail > head && scaledPeak[deque[tail - 1]] <= v) tail--
+            deque[tail++] = j
+        }
+        for (i in 0 until totalFrames) {
+            val addIdx = i + lookahead
+            if (addIdx > initRight && addIdx < totalFrames) {
+                val v = scaledPeak[addIdx]
+                while (tail > head && scaledPeak[deque[tail - 1]] <= v) tail--
+                deque[tail++] = addIdx
+            }
+            val minIdx = i - lookahead
+            while (head < tail && deque[head] < minIdx) head++
+            winMax[i] = scaledPeak[deque[head]]
+        }
+
+        // Pass 2: Smooth moving-average box over lookahead samples (mathematically guaranteed >= scaledPeak[i])
+        val halfBox = lookahead / 2
+        val boxLen = halfBox * 2 + 1
+        val smoothPeak = DoubleArray(totalFrames)
+        var runningSum = 0.0
+        for (j in -halfBox..halfBox) {
+            runningSum += winMax[j.coerceIn(0, totalFrames - 1)]
+        }
+        for (i in 0 until totalFrames) {
+            smoothPeak[i] = runningSum / boxLen
+            val outIdx = (i - halfBox).coerceIn(0, totalFrames - 1)
+            val inIdx = (i + halfBox + 1).coerceIn(0, totalFrames - 1)
+            runningSum += winMax[inIdx] - winMax[outIdx]
+        }
+
+        // Pass 3: Musical 220ms exponential release follower + unity-level PCM output
+        val releaseCoeff = exp(-1.0 / (0.220 * SAMPLE_RATE))
+        val interleaved = ShortArray(totalFrames * 2)
+        var env = 0.0
+        for (i in 0 until totalFrames) {
+            val target = smoothPeak[i]
+            env = if (target > env) target else env * releaseCoeff + target * (1.0 - releaseCoeff)
+            val gain = if (env > ceiling) ceiling / env else 1.0
+            val outL = (leftBuf[i] * preGain * gain).coerceIn(-0.985, 0.985)
+            val outR = (rightBuf[i] * preGain * gain).coerceIn(-0.985, 0.985)
+            interleaved[i * 2] = (outL * Short.MAX_VALUE).roundToInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-            val sr = (limR * masterGain * Short.MAX_VALUE).toInt()
+            interleaved[i * 2 + 1] = (outR * Short.MAX_VALUE).roundToInt()
                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-            interleaved[i * 2] = sl
-            interleaved[i * 2 + 1] = sr
         }
         return interleaved
     }
 
-    /**
-     * Writes standard 16-bit Stereo PCM WAV file for hardware-buffered MediaPlayer playback.
-     */
     private fun writeStereoWavFile(file: File, pcm: ShortArray, sampleRate: Int) {
         writeWavFile(file, pcm, sampleRate, channels = 2)
     }
 
-    /**
-     * Writes standard 16-bit Mono PCM WAV file for lightweight SoundPool tick-tock playback.
-     */
     private fun writeMonoWavFile(file: File, pcm: ShortArray, sampleRate: Int) {
         writeWavFile(file, pcm, sampleRate, channels = 1)
     }
@@ -896,22 +1090,19 @@ object ChimeAudioEngine {
                 out.write((v shr 8) and 0xFF)
             }
 
-            // RIFF header
             out.write("RIFF".toByteArray(Charsets.US_ASCII))
             writeIntLE(riffChunkSize)
             out.write("WAVE".toByteArray(Charsets.US_ASCII))
 
-            // fmt subchunk
             out.write("fmt ".toByteArray(Charsets.US_ASCII))
             writeIntLE(16)
-            writeShortLE(1) // PCM
+            writeShortLE(1)
             writeShortLE(channels)
             writeIntLE(sampleRate)
             writeIntLE(byteRate)
             writeShortLE(blockAlign)
             writeShortLE(bitsPerSample)
 
-            // data subchunk
             out.write("data".toByteArray(Charsets.US_ASCII))
             writeIntLE(dataBytes)
 
@@ -1007,7 +1198,6 @@ object ChimeAudioEngine {
                 }
 
                 TickTockStyle.HUSHED_FELT -> {
-                    // Ultra-quiet felt-cushioned pulse (~half Whisper Wood loudness, zero sharp overtones)
                     val fSoft = if (isTick) 310.0 else 255.0
                     val fSub = if (isTick) 155.0 else 130.0
                     val attack = 1.0 - exp(-t / 0.0055)

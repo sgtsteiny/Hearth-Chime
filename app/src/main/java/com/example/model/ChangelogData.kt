@@ -15,9 +15,22 @@ data class ChangelogEntry(
 object ChangelogRepository {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionName = "5.1",
+            buildNumber = 6,
+            releaseTag = "Latest",
+            headline = "Live Volume Fix, Studio-Clean Chimes, Reworked Westminster & Cuckoo Clock",
+            changes = listOf(
+                "Fixed the in-app Chime Volume slider so it adjusts playing chimes live across a natural perceptual range (10% whisper to 100% full) and plays a crisp preview bell on release when idle.",
+                "Eliminated high-volume roughness and choppiness by replacing wave-shaping and hardware loudness pumping with a transparent lookahead mastering limiter and clean warm speaker-clarity Boost.",
+                "Reworked the Westminster chime with pure in-tune harmonic bell voicing, steady 3-beat phrase holds, and the classic parlor grandfather clock quarter and hour cadence.",
+                "Added 6 new clock chimes (10 total): Ave Maria, Winchester, Canterbury, Ship's Bell, Simple Gong, and Black Forest Cuckoo.",
+                "Added an animated carved Black Forest Cuckoo Clock on the main screen that automatically appears when Black Forest Cuckoo is selected, complete with a popping cuckoo door, maple-leaf pendulum, and pinecone weights."
+            )
+        ),
+        ChangelogEntry(
             versionName = "5.0",
             buildNumber = 5,
-            releaseTag = "Latest",
+            releaseTag = "Release",
             headline = "Louder Chimes, Battery Saver & Appearance Studio",
             changes = listOf(
                 "Remastered all four clock melodies and hour strikes for louder, clearer phone-speaker projection with zero clipping or crackling.",

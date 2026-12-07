@@ -322,10 +322,15 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(selectedMelody = melody)
         }
         if (audition) {
+            val auditionQuarter = if (melody == ClockMelody.BLACK_FOREST_CUCKOO) {
+                ChimeQuarter.HALF_PAST
+            } else {
+                ChimeQuarter.QUARTER_PAST
+            }
             ChimeAudioEngine.playChimeAsync(
                 context = appContext,
                 settings = updatedPreview,
-                quarter = ChimeQuarter.QUARTER_PAST,
+                quarter = auditionQuarter,
                 hour12 = 3,
                 includeMelody = true,
                 includeHourStrikes = false
@@ -359,9 +364,29 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun setVolume(volume: Float) {
+    /**
+     * Adjusts the playing chime's volume immediately while the user drags the slider (zero disk I/O).
+     */
+    fun previewLiveVolume(volume: Float) {
+        ChimeAudioEngine.updateLiveChimeVolume(volume.coerceIn(0.1f, 1f))
+    }
+
+    /**
+     * Persists the final chime volume and plays a short reference tone on release if no chime is currently ringing.
+     */
+    fun commitVolume(volume: Float, previewIfIdle: Boolean = true) {
+        val clamped = volume.coerceIn(0.1f, 1f)
+        ChimeAudioEngine.updateLiveChimeVolume(clamped)
+        val updatedPreview = uiState.value.settings.copy(volume = clamped)
         mutateSettings(reschedule = false, syncTile = false) {
-            it.copy(volume = volume.coerceIn(0.1f, 1f))
+            it.copy(volume = clamped)
+        }
+        if (previewIfIdle && !ChimeAudioEngine.isPlayingChime()) {
+            ChimeAudioEngine.playReferenceTone(
+                context = appContext,
+                settings = updatedPreview,
+                label = "Volume preview · ${(clamped * 100).toInt()}%"
+            )
         }
     }
 

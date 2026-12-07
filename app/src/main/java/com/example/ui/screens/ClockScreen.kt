@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -56,8 +60,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.ClockMelody
 import com.example.model.ScheduleMath
 import com.example.ui.ClockUiState
+import com.example.ui.components.BlackForestCuckooClock
 import com.example.ui.components.HeirloomClockDial
 import com.example.ui.theme.HearthTheme
 import java.text.SimpleDateFormat
@@ -121,12 +127,7 @@ fun ClockScreen(
                         modifier = Modifier.weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
-                        HeirloomClockDial(
-                            currentTimeMillis = state.currentTimeMillis,
-                            isChiming = state.playback.isPlaying,
-                            showPendulum = true,
-                            animatePendulum = state.isAppForeground && !state.isNightstandMode
-                        )
+                        ClockCenterpiece(state = state)
                     }
 
                     Column(
@@ -164,13 +165,8 @@ fun ClockScreen(
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Centerpiece Heirloom Grandfather Clock Dial + Foreground-Gated Pendulum
-                    HeirloomClockDial(
-                        currentTimeMillis = state.currentTimeMillis,
-                        isChiming = state.playback.isPlaying,
-                        showPendulum = true,
-                        animatePendulum = state.isAppForeground && !state.isNightstandMode
-                    )
+                    // Centerpiece Clock: switches smoothly between Heirloom Grandfather Dial & Black Forest Cuckoo Clock
+                    ClockCenterpiece(state = state)
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -202,6 +198,34 @@ fun ClockScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ClockCenterpiece(state: ClockUiState) {
+    val isCuckoo = state.settings.selectedMelody == ClockMelody.BLACK_FOREST_CUCKOO
+    val animatePendulum = state.isAppForeground && !state.isNightstandMode
+
+    AnimatedContent(
+        targetState = isCuckoo,
+        transitionSpec = { fadeIn() togetherWith fadeOut() },
+        label = "clock_centerpiece_switch"
+    ) { showCuckoo ->
+        if (showCuckoo) {
+            BlackForestCuckooClock(
+                currentTimeMillis = state.currentTimeMillis,
+                isChiming = state.playback.isPlaying,
+                activeRodIndex = state.playback.activeRodIndex,
+                animatePendulum = animatePendulum
+            )
+        } else {
+            HeirloomClockDial(
+                currentTimeMillis = state.currentTimeMillis,
+                isChiming = state.playback.isPlaying,
+                showPendulum = true,
+                animatePendulum = animatePendulum
+            )
         }
     }
 }

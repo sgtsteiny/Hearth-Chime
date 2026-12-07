@@ -39,6 +39,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -64,7 +67,8 @@ fun ChimeStudioScreen(
     onPitchChangeFinished: () -> Unit,
     onTempoChange: (Float) -> Unit,
     onTempoChangeFinished: () -> Unit,
-    onVolumeChange: (Float) -> Unit,
+    onVolumePreview: (Float) -> Unit,
+    onVolumeCommit: (Float) -> Unit,
     onChimeBoostChange: (Boolean) -> Unit,
     onSelectAcoustics: (RoomAcoustics) -> Unit,
     onTickTockEnabledChange: (Boolean) -> Unit,
@@ -80,6 +84,8 @@ fun ChimeStudioScreen(
     val palette = HearthTheme.palette
     val settings = state.settings
     val playback = state.playback
+    var localChimeVolume by remember(settings.volume) { mutableFloatStateOf(settings.volume) }
+    var localTickVolume by remember(settings.tickTockVolume) { mutableFloatStateOf(settings.tickTockVolume) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -214,10 +220,10 @@ fun ChimeStudioScreen(
                 }
             }
 
-            // 2. Heritage Melody Selector (4 Classics)
+            // 2. Heritage Melody Selector (10 Classics)
             item {
                 Text(
-                    text = "Classic Clock Melodies",
+                    text = "Classic Clock Chimes (${ClockMelody.entries.size})",
                     style = MaterialTheme.typography.titleLarge,
                     color = palette.textPrimary
                 )
@@ -398,7 +404,7 @@ fun ChimeStudioScreen(
 
                         HorizontalDivider(color = palette.hairline)
 
-                        // Chime Volume Slider (Notification Channel)
+                        // Chime Volume Slider (Live Notification Gain + Preview on Release)
                         Column {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -420,14 +426,20 @@ fun ChimeStudioScreen(
                                     )
                                 }
                                 Text(
-                                    text = "${(settings.volume * 100).roundToInt()}%",
+                                    text = "${(localChimeVolume * 100).roundToInt()}%",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = palette.accentBright
                                 )
                             }
                             Slider(
-                                value = settings.volume,
-                                onValueChange = onVolumeChange,
+                                value = localChimeVolume,
+                                onValueChange = { updated ->
+                                    localChimeVolume = updated
+                                    onVolumePreview(updated)
+                                },
+                                onValueChangeFinished = {
+                                    onVolumeCommit(localChimeVolume)
+                                },
                                 valueRange = 0.1f..1f,
                                 modifier = Modifier.testTag("chime_volume_slider"),
                                 colors = SliderDefaults.colors(
@@ -436,12 +448,17 @@ fun ChimeStudioScreen(
                                     inactiveTrackColor = palette.surfaceHighlight
                                 )
                             )
+                            Text(
+                                text = "Adjusts playing chimes live · rings a quick preview on release",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textMuted
+                            )
                         }
 
-                        // Optional Chime Boost Switch (Hardware Loudness Enhancement + Presence)
+                        // Optional Chime Boost Switch (Clean Distortion-Free Speaker Clarity)
                         SettingToggleRow(
                             title = "Chime Boost",
-                            subtitle = "Extra loudness and phone-speaker presence on the Notification channel",
+                            subtitle = "Clean, distortion-free loudness lift with warm phone-speaker clarity",
                             checked = settings.chimeBoostEnabled,
                             onCheckedChange = onChimeBoostChange,
                             tag = "chime_boost_switch"
@@ -617,14 +634,15 @@ fun ChimeStudioScreen(
                                         color = palette.textPrimary
                                     )
                                     Text(
-                                        text = "${(settings.tickTockVolume * 100).roundToInt()}%",
+                                        text = "${(localTickVolume * 100).roundToInt()}%",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = palette.accentBright
                                     )
                                 }
                                 Slider(
-                                    value = settings.tickTockVolume,
-                                    onValueChange = onTickTockVolumeChange,
+                                    value = localTickVolume,
+                                    onValueChange = { localTickVolume = it },
+                                    onValueChangeFinished = { onTickTockVolumeChange(localTickVolume) },
                                     valueRange = 0.1f..1f,
                                     modifier = Modifier.testTag("tick_tock_volume_slider"),
                                     colors = SliderDefaults.colors(
