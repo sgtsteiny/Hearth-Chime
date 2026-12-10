@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppFontStyle
 import com.example.model.AppTheme
+import com.example.model.ChimeVoiceStyle
 import com.example.model.ClockMelody
 import com.example.model.ClockSettings
 import com.example.model.NightstandOrientation
@@ -22,6 +23,7 @@ import com.example.model.TickTockStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlin.math.roundToInt
 
 private val Context.hearthChimeDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "hearth_chime_settings"
@@ -35,6 +37,7 @@ class ClockPreferencesRepository(context: Context) {
         val CHIMES_ENABLED = booleanPreferencesKey("chimes_enabled")
         val QUICK_MUTED = booleanPreferencesKey("quick_muted")
         val SELECTED_MELODY = stringPreferencesKey("selected_melody")
+        val CHIME_VOICE_STYLE = stringPreferencesKey("chime_voice_style")
         val PITCH_SEMITONES = floatPreferencesKey("pitch_semitones")
         val CHIME_TEMPO = floatPreferencesKey("chime_tempo")
         val VOLUME = floatPreferencesKey("volume")
@@ -76,7 +79,8 @@ class ClockPreferencesRepository(context: Context) {
             prefs[Keys.CHIMES_ENABLED] = updated.chimesEnabled
             prefs[Keys.QUICK_MUTED] = updated.quickMuted
             prefs[Keys.SELECTED_MELODY] = updated.selectedMelody.name
-            prefs[Keys.PITCH_SEMITONES] = updated.pitchSemitones
+            prefs[Keys.CHIME_VOICE_STYLE] = updated.chimeVoiceStyle.name
+            prefs[Keys.PITCH_SEMITONES] = updated.pitchSemitones.roundToInt().toFloat().coerceIn(-6f, 6f)
             prefs[Keys.CHIME_TEMPO] = updated.chimeTempo
             prefs[Keys.VOLUME] = updated.volume
             prefs[Keys.CHIME_BOOST_ENABLED] = updated.chimeBoostEnabled
@@ -130,7 +134,8 @@ class ClockPreferencesRepository(context: Context) {
             chimesEnabled = prefs[Keys.CHIMES_ENABLED] ?: true,
             quickMuted = prefs[Keys.QUICK_MUTED] ?: false,
             selectedMelody = ClockMelody.fromName(prefs[Keys.SELECTED_MELODY]),
-            pitchSemitones = (prefs[Keys.PITCH_SEMITONES] ?: 0f).coerceIn(-6f, 6f),
+            chimeVoiceStyle = ChimeVoiceStyle.fromName(prefs[Keys.CHIME_VOICE_STYLE]),
+            pitchSemitones = (prefs[Keys.PITCH_SEMITONES] ?: 0f).roundToInt().toFloat().coerceIn(-6f, 6f),
             chimeTempo = (prefs[Keys.CHIME_TEMPO] ?: 1.0f).coerceIn(0.7f, 1.35f),
             volume = (prefs[Keys.VOLUME] ?: 0.85f).coerceIn(0.1f, 1f),
             chimeBoostEnabled = prefs[Keys.CHIME_BOOST_ENABLED] ?: false,

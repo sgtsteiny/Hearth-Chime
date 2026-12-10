@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.hearthchime.wktvqx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
-    versionName = "5.2.1"
+    versionCode = 9
+    versionName = "5.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

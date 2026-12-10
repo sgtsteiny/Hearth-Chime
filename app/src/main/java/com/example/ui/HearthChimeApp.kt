@@ -329,7 +329,9 @@ fun HearthChimeApp(
                             ChimeStudioScreen(
                                 state = state,
                                 onSelectMelody = { viewModel.selectMelody(it, audition = true) },
-                                onPreviewQuarter = { viewModel.previewQuarter(it, strikeCount = 3) },
+                                onSelectVoiceStyle = { viewModel.selectChimeVoiceStyle(it, audition = true) },
+                                onStrikeRod = viewModel::strikeSingleRod,
+                                onPreviewQuarter = { viewModel.previewQuarter(it, strikeCount = 4) },
                                 onStopPreview = viewModel::stopPreview,
                                 onPitchChange = viewModel::setPitchSemitones,
                                 onPitchChangeFinished = viewModel::playTuningReference,

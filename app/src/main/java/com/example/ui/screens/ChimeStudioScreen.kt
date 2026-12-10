@@ -48,7 +48,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.ChimeQuarter
+import com.example.model.ChimeVoiceStyle
 import com.example.model.ClockMelody
+import com.example.model.MusicalKeyMath
 import com.example.model.RoomAcoustics
 import com.example.model.ScheduleMath
 import com.example.model.TickTockStyle
@@ -61,6 +63,8 @@ import kotlin.math.roundToInt
 fun ChimeStudioScreen(
     state: ClockUiState,
     onSelectMelody: (ClockMelody) -> Unit,
+    onSelectVoiceStyle: (ChimeVoiceStyle) -> Unit,
+    onStrikeRod: (Int) -> Unit,
     onPreviewQuarter: (ChimeQuarter) -> Unit,
     onStopPreview: () -> Unit,
     onPitchChange: (Float) -> Unit,
@@ -84,6 +88,9 @@ fun ChimeStudioScreen(
     val palette = HearthTheme.palette
     val settings = state.settings
     val playback = state.playback
+    var localPitchSemitones by remember(settings.pitchSemitones) {
+        mutableFloatStateOf(settings.pitchSemitones.roundToInt().toFloat())
+    }
     var localChimeVolume by remember(settings.volume) { mutableFloatStateOf(settings.volume) }
     var localTickVolume by remember(settings.tickTockVolume) { mutableFloatStateOf(settings.tickTockVolume) }
 
@@ -131,7 +138,7 @@ fun ChimeStudioScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = settings.selectedMelody.displayName,
                                     style = MaterialTheme.typography.titleLarge,
@@ -141,7 +148,11 @@ fun ChimeStudioScreen(
                                     text = if (playback.isPlaying) {
                                         playback.statusLabel
                                     } else {
-                                        "Tap a quarter below to audition"
+                                        val keySummary = MusicalKeyMath.formatKeyLabel(
+                                            settings.selectedMelody,
+                                            localPitchSemitones
+                                        )
+                                        "${settings.chimeVoiceStyle.displayName} · $keySummary · Tap any rod to ring"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (playback.isPlaying) palette.accentBright else palette.textMuted
@@ -162,9 +173,11 @@ fun ChimeStudioScreen(
                         }
 
                         ChimeRodVisualizer(
-                            rodCount = settings.selectedMelody.rodCount,
-                            activeRodIndex = playback.activeRodIndex,
-                            isPlaying = playback.isPlaying
+                            melody = settings.selectedMelody,
+                            pitchSemitones = localPitchSemitones,
+                            activeRodIndices = playback.activeRodIndices,
+                            isPlaying = playback.isPlaying,
+                            onStrikeRod = onStrikeRod
                         )
 
                         Row(
@@ -314,35 +327,122 @@ fun ChimeStudioScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Chime Pitch & Tone",
+                                text = "Chime Instrument, Key & Tone",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = palette.textPrimary
                             )
                         }
 
-                        // Pitch Slider
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
+                        // Real-World Chime Voice Style Selector (Full-Hour 4 o'clock Audition)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "Chime Pitch",
+                                    text = "Chime Voice Style",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = palette.textPrimary
                                 )
                                 Text(
-                                    text = ScheduleMath.formatPitchLabel(settings.pitchSemitones),
+                                    text = "Tap any instrument to preview a full 4 o'clock hour chime",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textMuted
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ChimeVoiceStyle.entries.forEach { voice ->
+                                    val selected = voice == settings.chimeVoiceStyle
+                                    Surface(
+                                        onClick = { onSelectVoiceStyle(voice) },
+                                        color = if (selected) palette.accent else palette.surfaceElevated,
+                                        contentColor = if (selected) palette.onAccent else palette.textPrimary,
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) palette.accentBright else palette.hairline
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(60.dp)
+                                            .testTag("voice_style_${voice.name.lowercase()}")
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = voice.displayName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = voice.subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) palette.onAccent.copy(alpha = 0.9f) else palette.textMuted,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = palette.hairline)
+
+                        // Musical Key Slider (Snaps to all 12 keys C through B)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val lowKey = MusicalKeyMath.keyNameFor(settings.selectedMelody, -6)
+                            val homeKey = MusicalKeyMath.keyNameFor(settings.selectedMelody, 0)
+                            val highKey = MusicalKeyMath.keyNameFor(settings.selectedMelody, 6)
+                            val matchedNotesSummary = remember(settings.selectedMelody, localPitchSemitones) {
+                                val rods = MusicalKeyMath.rodsForMelody(settings.selectedMelody)
+                                val notes = MusicalKeyMath.transposedNoteLabels(
+                                    settings.selectedMelody,
+                                    localPitchSemitones
+                                )
+                                rods.indices.joinToString(" · ") { idx ->
+                                    val badge = rods[idx].badgeLabel
+                                    if (settings.selectedMelody == ClockMelody.WESTMINSTER && badge != null) {
+                                        "$badge: ${notes[idx]}"
+                                    } else {
+                                        notes[idx]
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Musical Key",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = MusicalKeyMath.formatKeyLabel(
+                                        settings.selectedMelody,
+                                        localPitchSemitones
+                                    ),
                                     style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = palette.accentBright
                                 )
                             }
                             Slider(
-                                value = settings.pitchSemitones,
-                                onValueChange = onPitchChange,
+                                value = localPitchSemitones,
+                                onValueChange = { raw ->
+                                    val snapped = raw.roundToInt().toFloat().coerceIn(-6f, 6f)
+                                    localPitchSemitones = snapped
+                                    onPitchChange(snapped)
+                                },
                                 onValueChangeFinished = onPitchChangeFinished,
                                 valueRange = -6f..6f,
-                                steps = 23,
+                                steps = 11,
                                 modifier = Modifier.testTag("chime_pitch_slider"),
                                 colors = SliderDefaults.colors(
                                     thumbColor = palette.accentBright,
@@ -354,10 +454,17 @@ fun ChimeStudioScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Deep Cathedral", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
-                                Text("Classic", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
-                                Text("Bright Mantel", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                                Text("Key of $lowKey (-6)", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                                Text("Key of $homeKey (Classic)", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                                Text("Key of $highKey (+6)", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
                             }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Matched notes: $matchedNotesSummary",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.accentBright.copy(alpha = 0.88f),
+                                modifier = Modifier.testTag("matched_chime_notes_label")
+                            )
                         }
 
                         HorizontalDivider(color = palette.hairline)
@@ -455,10 +562,10 @@ fun ChimeStudioScreen(
                             )
                         }
 
-                        // Optional Chime Boost Switch (Clean Distortion-Free Speaker Clarity)
+                        // Optional Chime Boost Switch (+8 dB Clean Studio Mastering Lift)
                         SettingToggleRow(
                             title = "Chime Boost",
-                            subtitle = "Clean, distortion-free loudness lift with warm phone-speaker clarity",
+                            subtitle = "Adds +8 dB clean room-filling loudness & phone-speaker clarity without distortion",
                             checked = settings.chimeBoostEnabled,
                             onCheckedChange = onChimeBoostChange,
                             tag = "chime_boost_switch"

@@ -2,6 +2,7 @@ package com.example.audio
 
 import com.example.model.ChimeQuarter
 import com.example.model.ClockMelody
+import com.example.model.MusicalKeyMath
 
 /**
  * Distinct acoustic voice profiles rendered by [ChimeAudioEngine].
@@ -19,7 +20,9 @@ enum class BellTimbre {
  * [frequenciesHz] holds 1 frequency for single-rod/pipe strikes or 2-3 frequencies for chords/gongs.
  * [startMs] is the onset offset from sequence start.
  * [durationMs] is the nominal decay/hold duration before room-acoustics scaling.
- * [rodIndex] maps to the visual chime-rod / cuckoo-call indicator (0..7).
+ * [rodIndex] maps to the primary visual chime-rod / cuckoo-call indicator (0..7).
+ * [rodIndices] lists all simultaneously struck rod indices (e.g. rods 5 & 3 together on Westminster hours).
+ * [stereoPan] places each rod gently across the clock case (-0.28 left/low to +0.28 right/high).
  */
 data class BellStrikeEvent(
     val frequenciesHz: List<Double>,
@@ -27,6 +30,8 @@ data class BellStrikeEvent(
     val durationMs: Long,
     val amplitude: Float,
     val rodIndex: Int,
+    val rodIndices: List<Int> = listOf(rodIndex),
+    val stereoPan: Float = 0f,
     val timbre: BellTimbre = BellTimbre.TUBULAR_BELL,
     val isHourStrike: Boolean = false,
     val strikeNumber: Int = 0
@@ -55,12 +60,20 @@ object MelodyLibrary {
     private const val E5 = 659.25
 
     // Deep resonant grandfather clock hour-strike rod chords
-    private val WESTMINSTER_HOUR_CHORD = listOf(164.81, 246.94, 329.63) // E3 + B3 + E4
-    private val BRIGHT_HOUR_CHORD = listOf(174.61, 261.63, 349.23)      // F3 + C4 + F4
-    private val C_MAJOR_HOUR_CHORD = listOf(130.81, 196.00, 261.63)     // C3 + G3 + C4
-    private val CANTERBURY_HOUR_CHORD = listOf(146.83, 220.00, 293.66)  // D3 + A3 + D4
-    private val BIM_BAM_HOUR_CHORD = listOf(196.00, 293.66, 392.00)     // G3 + D4 + G4
-    private val CUCKOO_COIL_GONG = listOf(220.00, 329.63)               // Warm A3 + E4 cabinet spring gong
+    // Westminster hour count plays BOTH Rod 5 (B3, lowest) and Rod 3 (E4, tonic) together
+    private val WESTMINSTER_HOUR_DUAL_RODS = listOf(B3, E4)
+    private val SIMPLE_GONG_CHORD = listOf(164.81, 246.94, 329.63)       // E3 + B3 + E4
+    private val BRIGHT_HOUR_CHORD = listOf(174.61, 261.63, 349.23)       // F3 + C4 + F4
+    private val C_MAJOR_HOUR_CHORD = listOf(130.81, 196.00, 261.63)      // C3 + G3 + C4
+    private val CANTERBURY_HOUR_CHORD = listOf(146.83, 220.00, 293.66)   // D3 + A3 + D4
+    private val BIM_BAM_HOUR_CHORD = listOf(196.00, 293.66, 392.00)      // G3 + D4 + G4
+    private val CUCKOO_COIL_GONG = listOf(220.00, 329.63)                // Warm A3 + E4 cabinet spring gong
+
+    private fun panForRod(rodIndex: Int, rodCount: Int): Float {
+        if (rodCount <= 1) return 0f
+        val norm = (rodIndex.toFloat() / (rodCount - 1).toFloat()).coerceIn(0f, 1f)
+        return (norm * 2f - 1f) * 0.26f
+    }
 
     fun buildChimeEvents(
         melody: ClockMelody,
@@ -122,7 +135,69 @@ object MelodyLibrary {
     }
 
     /**
-     * Crisp reference preview played when adjusting pitch, acoustics, volume (on release), or Chime Boost.
+     * Strikes a single interactive rod/bell tapped by the user in the Chime Rod Visualizer.
+     */
+    fun buildSingleRodStrike(melody: ClockMelody, rodIndex: Int): List<BellStrikeEvent> {
+        val rods = MusicalKeyMath.rodsForMelody(melody)
+        if (rods.isEmpty()) return emptyList()
+        val safeIdx = rodIndex.coerceIn(0, rods.lastIndex)
+        val spec = rods[safeIdx]
+        val pan = panForRod(safeIdx, rods.size)
+
+        return when (melody) {
+            ClockMelody.BLACK_FOREST_CUCKOO -> listOf(
+                BellStrikeEvent(
+                    frequenciesHz = listOf(MusicalKeyMath.midiToFrequencyHz(spec.midiNote)),
+                    startMs = 0L,
+                    durationMs = if (safeIdx == 1) 210L else 380L,
+                    amplitude = 0.94f,
+                    rodIndex = safeIdx,
+                    rodIndices = listOf(safeIdx),
+                    stereoPan = pan,
+                    timbre = BellTimbre.CUCKOO_PIPE
+                )
+            )
+            ClockMelody.SHIPS_BELL -> listOf(
+                BellStrikeEvent(
+                    frequenciesHz = listOf(MusicalKeyMath.midiToFrequencyHz(spec.midiNote)),
+                    startMs = 0L,
+                    durationMs = 2200L,
+                    amplitude = 0.92f,
+                    rodIndex = safeIdx,
+                    rodIndices = listOf(safeIdx),
+                    stereoPan = pan,
+                    timbre = BellTimbre.SHIPS_BRONZE_BELL
+                )
+            )
+            ClockMelody.SIMPLE_GONG -> listOf(
+                BellStrikeEvent(
+                    frequenciesHz = SIMPLE_GONG_CHORD,
+                    startMs = 0L,
+                    durationMs = 3100L,
+                    amplitude = 0.94f,
+                    rodIndex = 0,
+                    rodIndices = listOf(0),
+                    stereoPan = 0f,
+                    timbre = BellTimbre.HOUR_GONG
+                )
+            )
+            else -> listOf(
+                BellStrikeEvent(
+                    frequenciesHz = listOf(MusicalKeyMath.midiToFrequencyHz(spec.midiNote)),
+                    startMs = 0L,
+                    durationMs = 2500L,
+                    amplitude = 0.92f,
+                    rodIndex = safeIdx,
+                    rodIndices = listOf(safeIdx),
+                    stereoPan = pan,
+                    timbre = BellTimbre.TUBULAR_BELL
+                )
+            )
+        }
+    }
+
+    /**
+     * Crisp reference preview played when adjusting musical key, acoustics, or volume (on release).
      */
     fun buildReferenceTone(melody: ClockMelody): List<BellStrikeEvent> {
         return when (melody) {
@@ -133,6 +208,7 @@ object MelodyLibrary {
                     durationMs = 195L,
                     amplitude = 0.92f,
                     rodIndex = 1,
+                    stereoPan = 0.12f,
                     timbre = BellTimbre.CUCKOO_PIPE
                 ),
                 BellStrikeEvent(
@@ -141,6 +217,7 @@ object MelodyLibrary {
                     durationMs = 370L,
                     amplitude = 0.96f,
                     rodIndex = 0,
+                    stereoPan = -0.12f,
                     timbre = BellTimbre.CUCKOO_PIPE
                 ),
                 BellStrikeEvent(
@@ -160,6 +237,7 @@ object MelodyLibrary {
                     durationMs = 1650L,
                     amplitude = 0.90f,
                     rodIndex = 0,
+                    stereoPan = -0.14f,
                     timbre = BellTimbre.SHIPS_BRONZE_BELL
                 ),
                 BellStrikeEvent(
@@ -168,13 +246,14 @@ object MelodyLibrary {
                     durationMs = 2200L,
                     amplitude = 0.94f,
                     rodIndex = 1,
+                    stereoPan = 0.14f,
                     timbre = BellTimbre.SHIPS_BRONZE_BELL
                 )
             )
 
             ClockMelody.SIMPLE_GONG -> listOf(
                 BellStrikeEvent(
-                    frequenciesHz = WESTMINSTER_HOUR_CHORD,
+                    frequenciesHz = SIMPLE_GONG_CHORD,
                     startMs = 0L,
                     durationMs = 2800L,
                     amplitude = 0.92f,
@@ -189,7 +268,8 @@ object MelodyLibrary {
                     startMs = 0L,
                     durationMs = 2300L,
                     amplitude = 0.88f,
-                    rodIndex = 3
+                    rodIndex = 3,
+                    stereoPan = 0.22f
                 )
             )
 
@@ -199,7 +279,8 @@ object MelodyLibrary {
                     startMs = 0L,
                     durationMs = 2300L,
                     amplitude = 0.88f,
-                    rodIndex = 4
+                    rodIndex = 7,
+                    stereoPan = 0.24f
                 )
             )
 
@@ -209,7 +290,8 @@ object MelodyLibrary {
                     startMs = 0L,
                     durationMs = 2300L,
                     amplitude = 0.88f,
-                    rodIndex = 3
+                    rodIndex = 3,
+                    stereoPan = 0.22f
                 )
             )
 
@@ -219,7 +301,8 @@ object MelodyLibrary {
                     startMs = 0L,
                     durationMs = 2300L,
                     amplitude = 0.88f,
-                    rodIndex = 2
+                    rodIndex = 7,
+                    stereoPan = 0.24f
                 )
             )
 
@@ -229,17 +312,20 @@ object MelodyLibrary {
                     startMs = 0L,
                     durationMs = 2300L,
                     amplitude = 0.88f,
-                    rodIndex = 2
+                    rodIndex = 5,
+                    stereoPan = 0.10f
                 )
             )
 
             ClockMelody.BIM_BAM -> listOf(
                 BellStrikeEvent(
-                    frequenciesHz = listOf(E4, G4),
+                    frequenciesHz = listOf(E4, A4),
                     startMs = 0L,
                     durationMs = 2300L,
                     amplitude = 0.88f,
-                    rodIndex = 2
+                    rodIndex = 2,
+                    rodIndices = listOf(2, 3),
+                    stereoPan = 0.12f
                 )
             )
         }
@@ -275,14 +361,16 @@ object MelodyLibrary {
 
         if (quarter == ChimeQuarter.ON_THE_HOUR && includeHourStrikes) {
             val count = hour12.coerceIn(1, 12)
+            val isWestminster = (melody == ClockMelody.WESTMINSTER)
             val strikeChord = when (melody) {
-                ClockMelody.WESTMINSTER -> WESTMINSTER_HOUR_CHORD
+                ClockMelody.WESTMINSTER -> WESTMINSTER_HOUR_DUAL_RODS // Rods 5 (B3) + 3 (E4) together
                 ClockMelody.CANTERBURY -> CANTERBURY_HOUR_CHORD
                 ClockMelody.AVE_MARIA, ClockMelody.WINCHESTER -> C_MAJOR_HOUR_CHORD
                 ClockMelody.WHITTINGTON, ClockMelody.ST_MICHAEL -> BRIGHT_HOUR_CHORD
                 ClockMelody.BIM_BAM -> BIM_BAM_HOUR_CHORD
-                else -> WESTMINSTER_HOUR_CHORD
+                else -> SIMPLE_GONG_CHORD
             }
+            val strikeRodIndices = if (isWestminster) listOf(0, 1) else listOf(0)
             val strikeIntervalMs = 1580L
             for (i in 1..count) {
                 val isFinal = i == count
@@ -293,6 +381,8 @@ object MelodyLibrary {
                         durationMs = if (isFinal) 4200L else 3000L,
                         amplitude = if (isFinal) 1.0f else 0.92f,
                         rodIndex = 0,
+                        rodIndices = strikeRodIndices,
+                        stereoPan = if (isWestminster) -0.14f else 0f,
                         timbre = BellTimbre.HOUR_GONG,
                         isHourStrike = true,
                         strikeNumber = i
@@ -304,20 +394,27 @@ object MelodyLibrary {
     }
 
     // -------------------------------------------------------------------------
-    // 1. Westminster Quarters — Reworked Classic Parlor Grandfather Clock (E Major)
-    //    Steady 6/4 cadence: 3 quarter beats + clean 3-beat dotted-half hold
+    // 1. Westminster Quarters — Exact 1325 · 3213 · 1235 · 5213 Parlor Cadence
+    //    Bell numbering (1 highest .. 5 lowest):
+    //      1 = G#4 (rod 3), 2 = F#4 (rod 2), 3 = E4 (rod 1), 5 = B3 (rod 0)
+    //    Hour count chimes strike BOTH 5 (B3) and 3 (E4) together!
     // -------------------------------------------------------------------------
     private fun buildWestminster(quarter: ChimeQuarter): List<BellStrikeEvent> {
-        val pA = listOf(GS4 to 3, FS4 to 2, E4 to 1, B3 to 0) // Iconic descending opening
-        val pB = listOf(E4 to 1, FS4 to 2, GS4 to 3, E4 to 1) // Warm rising answer to tonic E
-        val pC = listOf(GS4 to 3, E4 to 1, FS4 to 2, B3 to 0) // Stately parlor turn
-        val pD = listOf(B3 to 0, FS4 to 2, GS4 to 3, E4 to 1) // Classic closing cadence on tonic E
+        val bell1 = GS4 to 3 // Highest
+        val bell2 = FS4 to 2
+        val bell3 = E4 to 1  // Tonic
+        val bell5 = B3 to 0  // Lowest
+
+        val p1 = listOf(bell1, bell3, bell2, bell5) // 1 3 2 5
+        val p2 = listOf(bell3, bell2, bell1, bell3) // 3 2 1 3
+        val p3 = listOf(bell1, bell2, bell3, bell5) // 1 2 3 5
+        val p4 = listOf(bell5, bell2, bell1, bell3) // 5 2 1 3
 
         val phrases = when (quarter) {
-            ChimeQuarter.QUARTER_PAST -> listOf(pA)
-            ChimeQuarter.HALF_PAST -> listOf(pA, pB)
-            ChimeQuarter.QUARTER_TO -> listOf(pC, pD, pA)
-            ChimeQuarter.ON_THE_HOUR -> listOf(pA, pB, pC, pD)
+            ChimeQuarter.QUARTER_PAST -> listOf(p1)
+            ChimeQuarter.HALF_PAST -> listOf(p1, p2)
+            ChimeQuarter.QUARTER_TO -> listOf(p1, p2, p3)
+            ChimeQuarter.ON_THE_HOUR -> listOf(p1, p2, p3, p4)
         }
 
         val events = mutableListOf<BellStrikeEvent>()
@@ -335,6 +432,8 @@ object MelodyLibrary {
                         durationMs = if (isLastPhrase && isPhraseEnd) 3600L else if (isPhraseEnd) 2750L else 2100L,
                         amplitude = if (isPhraseEnd) 0.93f else 0.84f,
                         rodIndex = rod,
+                        rodIndices = listOf(rod),
+                        stereoPan = panForRod(rod, 4),
                         timbre = BellTimbre.TUBULAR_BELL
                     )
                 )
@@ -449,7 +548,9 @@ object MelodyLibrary {
                     startMs = cursorMs,
                     durationMs = 2200L,
                     amplitude = 0.85f,
-                    rodIndex = 3
+                    rodIndex = 3,
+                    rodIndices = listOf(2, 3),
+                    stereoPan = 0.14f
                 )
             )
             cursorMs += 620L
@@ -459,7 +560,9 @@ object MelodyLibrary {
                     startMs = cursorMs,
                     durationMs = if (isLast) 3600L else 2500L,
                     amplitude = 0.92f,
-                    rodIndex = 1
+                    rodIndex = 0,
+                    rodIndices = listOf(0, 1),
+                    stereoPan = -0.14f
                 )
             )
             cursorMs += 1150L
@@ -665,7 +768,7 @@ object MelodyLibrary {
                 for (i in 1..count) {
                     events.add(
                         BellStrikeEvent(
-                            frequenciesHz = WESTMINSTER_HOUR_CHORD,
+                            frequenciesHz = SIMPLE_GONG_CHORD,
                             startMs = 0L,
                             durationMs = if (quarter == ChimeQuarter.HALF_PAST) 3400L else 2800L,
                             amplitude = if (quarter == ChimeQuarter.HALF_PAST) 0.86f else 0.76f,
@@ -687,7 +790,7 @@ object MelodyLibrary {
                     val isFinal = i == count
                     events.add(
                         BellStrikeEvent(
-                            frequenciesHz = WESTMINSTER_HOUR_CHORD,
+                            frequenciesHz = SIMPLE_GONG_CHORD,
                             startMs = (i - 1) * intervalMs,
                             durationMs = if (isFinal) 4200L else 3000L,
                             amplitude = if (isFinal) 1.0f else 0.92f,

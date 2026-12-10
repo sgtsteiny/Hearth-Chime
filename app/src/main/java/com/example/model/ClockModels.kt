@@ -2,78 +2,220 @@ package com.example.model
 
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.pow
 import kotlin.math.roundToInt
+
+enum class ChimeVoiceStyle(
+    val displayName: String,
+    val shortLabel: String,
+    val subtitle: String
+) {
+    BRASS_TUBULAR(
+        displayName = "Brass Tubular",
+        shortLabel = "Brass",
+        subtitle = "Warm tall grandfather clock"
+    ),
+    STEEL_ROD(
+        displayName = "Steel Rod",
+        shortLabel = "Steel Rod",
+        subtitle = "Crisp Hermle mantel clock"
+    ),
+    BRONZE_TOWER(
+        displayName = "Bronze Tower",
+        shortLabel = "Bronze",
+        subtitle = "Deep cathedral bell tower"
+    );
+
+    companion object {
+        fun fromName(name: String?): ChimeVoiceStyle =
+            entries.firstOrNull { it.name == name } ?: BRASS_TUBULAR
+    }
+}
+
+data class ChimeRodSpec(
+    val midiNote: Int,
+    val badgeLabel: String? = null,
+    val isCuckooPipe: Boolean = false
+)
 
 enum class ClockMelody(
     val displayName: String,
     val heritageSubtitle: String,
     val description: String,
-    val rodCount: Int
+    val rodCount: Int,
+    val homeKeyPitchClass: Int
 ) {
     WESTMINSTER(
         displayName = "Westminster",
-        heritageSubtitle = "Classic Parlor · 4 Bells",
-        description = "Reworked authentic parlor grandfather clock quarters in pure E major with steady 3-beat phrase holds.",
-        rodCount = 4
+        heritageSubtitle = "Classic Parlor · 4 Bells (5·3·2·1)",
+        description = "Authentic 1325 · 3213 · 1235 · 5213 quarters with resonant dual-rod 5+3 hour count chimes.",
+        rodCount = 4,
+        homeKeyPitchClass = 4 // E
     ),
     WHITTINGTON(
         displayName = "Whittington",
         heritageSubtitle = "Bow Bells of London · 8 Bells",
         description = "Bright cascading peals across eight tubular rods with regal melodic momentum.",
-        rodCount = 8
+        rodCount = 8,
+        homeKeyPitchClass = 0 // C
     ),
     ST_MICHAEL(
         displayName = "St. Michael",
         heritageSubtitle = "Historic Charleston · 8 Bells",
         description = "Warm arpeggiated harmony with a gentle, lyrical rise and unhurried cadence.",
-        rodCount = 8
+        rodCount = 8,
+        homeKeyPitchClass = 0 // C
     ),
     BIM_BAM(
         displayName = "Bim-Bam",
         heritageSubtitle = "Classic Parlor Mantel · 2 Chords",
         description = "Rich twin-chord mantel clock strikes with deep mahogany cabinet resonance.",
-        rodCount = 4
+        rodCount = 4,
+        homeKeyPitchClass = 9 // A
     ),
     AVE_MARIA(
         displayName = "Ave Maria",
         heritageSubtitle = "Heritage Triple-Chime · 8 Bells",
         description = "Graceful, lyrical grandfather clock melody beloved in classic European parlor clocks.",
-        rodCount = 8
+        rodCount = 8,
+        homeKeyPitchClass = 0 // C
     ),
     WINCHESTER(
         displayName = "Winchester",
         heritageSubtitle = "British Cathedral · 8 Bells",
         description = "Regal eight-bell English cathedral quarter-hour peals with stately descending cadences.",
-        rodCount = 8
+        rodCount = 8,
+        homeKeyPitchClass = 0 // C
     ),
     CANTERBURY(
         displayName = "Canterbury",
         heritageSubtitle = "English Abbey · 4 Bells",
         description = "Bright traditional four-bell abbey quarters in warm D major with crisp melodic intervals.",
-        rodCount = 4
+        rodCount = 4,
+        homeKeyPitchClass = 2 // D
     ),
     SHIPS_BELL(
         displayName = "Ship's Bell",
         heritageSubtitle = "Maritime Watch · Bronze Bell",
         description = "Authentic nautical twin-bell watch cadence rung on a shimmering spun-bronze ship's bell.",
-        rodCount = 2
+        rodCount = 2,
+        homeKeyPitchClass = 4 // E
     ),
     SIMPLE_GONG(
         displayName = "Simple Gong",
         heritageSubtitle = "Pure Resonance · Single Gong",
         description = "Unhurried, warm cathedral gong strikes with no melody—a soft single bell on quarters and deep hourly count.",
-        rodCount = 1
+        rodCount = 1,
+        homeKeyPitchClass = 4 // E
     ),
     BLACK_FOREST_CUCKOO(
         displayName = "Black Forest Cuckoo",
         heritageSubtitle = "German Alpine Chalet · Bellows & Gong",
         description = "Authentic wooden bellows cuckoo calls paired with a warm coiled gong—and transforms the main clock into a chalet cuckoo clock.",
-        rodCount = 2
+        rodCount = 2,
+        homeKeyPitchClass = 4 // E
     );
 
     companion object {
         fun fromName(name: String?): ClockMelody =
             entries.firstOrNull { it.name == name } ?: WESTMINSTER
+    }
+}
+
+/**
+ * Musical key and pitch utilities mapping all 12 keys (C through B) and exact rod notes.
+ */
+object MusicalKeyMath {
+    private val SHARP_NOTES = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    private val FLAT_NOTES = listOf("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
+    val KEY_NAMES = listOf("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+
+    fun useFlatsForPitchClass(pitchClass: Int): Boolean {
+        val pc = ((pitchClass % 12) + 12) % 12
+        return pc == 3 || pc == 5 || pc == 8 || pc == 10 // Eb, F, Ab, Bb
+    }
+
+    fun transposedKeyPitchClass(melody: ClockMelody, semitoneOffset: Int): Int {
+        return ((melody.homeKeyPitchClass + semitoneOffset) % 12 + 12) % 12
+    }
+
+    fun keyNameFor(melody: ClockMelody, semitoneOffset: Int): String {
+        return KEY_NAMES[transposedKeyPitchClass(melody, semitoneOffset)]
+    }
+
+    fun midiToFrequencyHz(midi: Int): Double {
+        return 440.0 * 2.0.pow((midi - 69).toDouble() / 12.0)
+    }
+
+    fun noteNameForMidi(midi: Int, useFlats: Boolean = false): String {
+        val pc = ((midi % 12) + 12) % 12
+        val octave = (midi / 12) - 1
+        val name = if (useFlats) FLAT_NOTES[pc] else SHARP_NOTES[pc]
+        return "$name$octave"
+    }
+
+    fun rodsForMelody(melody: ClockMelody): List<ChimeRodSpec> = when (melody) {
+        // Westminster ordered lowest/longest on left (Rod 5) to highest/shortest on right (Rod 1)
+        ClockMelody.WESTMINSTER -> listOf(
+            ChimeRodSpec(midiNote = 59, badgeLabel = "5"), // B3 (lowest)
+            ChimeRodSpec(midiNote = 64, badgeLabel = "3"), // E4
+            ChimeRodSpec(midiNote = 66, badgeLabel = "2"), // F#4
+            ChimeRodSpec(midiNote = 68, badgeLabel = "1")  // G#4 (highest)
+        )
+        ClockMelody.WHITTINGTON,
+        ClockMelody.ST_MICHAEL,
+        ClockMelody.AVE_MARIA,
+        ClockMelody.WINCHESTER -> listOf(
+            ChimeRodSpec(midiNote = 60), // C4
+            ChimeRodSpec(midiNote = 62), // D4
+            ChimeRodSpec(midiNote = 64), // E4
+            ChimeRodSpec(midiNote = 65), // F4
+            ChimeRodSpec(midiNote = 67), // G4
+            ChimeRodSpec(midiNote = 69), // A4
+            ChimeRodSpec(midiNote = 71), // B4
+            ChimeRodSpec(midiNote = 72)  // C5
+        )
+        ClockMelody.CANTERBURY -> listOf(
+            ChimeRodSpec(midiNote = 62), // D4
+            ChimeRodSpec(midiNote = 66), // F#4
+            ChimeRodSpec(midiNote = 67), // G4
+            ChimeRodSpec(midiNote = 69)  // A4
+        )
+        ClockMelody.BIM_BAM -> listOf(
+            ChimeRodSpec(midiNote = 59, badgeLabel = "Bam"), // B3
+            ChimeRodSpec(midiNote = 62, badgeLabel = "Bam"), // D4
+            ChimeRodSpec(midiNote = 64, badgeLabel = "Bim"), // E4
+            ChimeRodSpec(midiNote = 69, badgeLabel = "Bim")  // A4
+        )
+        ClockMelody.SHIPS_BELL -> listOf(
+            ChimeRodSpec(midiNote = 76, badgeLabel = "I"),
+            ChimeRodSpec(midiNote = 76, badgeLabel = "II")
+        )
+        ClockMelody.SIMPLE_GONG -> listOf(
+            ChimeRodSpec(midiNote = 52, badgeLabel = "Gong") // E3
+        )
+        ClockMelody.BLACK_FOREST_CUCKOO -> listOf(
+            ChimeRodSpec(midiNote = 73, badgeLabel = "-oo", isCuckooPipe = true),  // C#5
+            ChimeRodSpec(midiNote = 76, badgeLabel = "Cuck", isCuckooPipe = true)  // E5
+        )
+    }
+
+    fun transposedNoteLabels(melody: ClockMelody, pitchSemitones: Float): List<String> {
+        val semitones = pitchSemitones.roundToInt().coerceIn(-6, 6)
+        val useFlats = useFlatsForPitchClass(transposedKeyPitchClass(melody, semitones))
+        return rodsForMelody(melody).map { rod ->
+            noteNameForMidi(rod.midiNote + semitones, useFlats = useFlats)
+        }
+    }
+
+    fun formatKeyLabel(melody: ClockMelody, pitchSemitones: Float): String {
+        val semitones = pitchSemitones.roundToInt().coerceIn(-6, 6)
+        val keyName = keyNameFor(melody, semitones)
+        return when {
+            semitones == 0 -> "Key of $keyName · Classic"
+            semitones > 0 -> "Key of $keyName (+$semitones st)"
+            else -> "Key of $keyName ($semitones st)"
+        }
     }
 }
 
@@ -253,6 +395,7 @@ data class ClockSettings(
     val chimesEnabled: Boolean = true,
     val quickMuted: Boolean = false,
     val selectedMelody: ClockMelody = ClockMelody.WESTMINSTER,
+    val chimeVoiceStyle: ChimeVoiceStyle = ChimeVoiceStyle.BRASS_TUBULAR,
     val pitchSemitones: Float = 0f,
     val chimeTempo: Float = 1.0f,
     val volume: Float = 0.85f,
@@ -305,6 +448,7 @@ data class PlaybackState(
     val activeMelody: ClockMelody? = null,
     val activeQuarter: ChimeQuarter? = null,
     val activeRodIndex: Int = -1,
+    val activeRodIndices: Set<Int> = emptySet(),
     val activeStrikeCount: Int = 0,
     val totalHourStrikes: Int = 0,
     val statusLabel: String = ""

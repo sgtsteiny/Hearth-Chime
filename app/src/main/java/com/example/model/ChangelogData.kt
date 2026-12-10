@@ -15,9 +15,21 @@ data class ChangelogEntry(
 object ChangelogRepository {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionName = "5.3",
+            buildNumber = 9,
+            releaseTag = "Current",
+            headline = "Authentic Westminster Cadence, Real Chime Voices, Working Boost & Musical Key",
+            changes = listOf(
+                "Corrected Westminster Quarters to the exact 1325 · 3213 · 1235 · 5213 sequence (1 highest, 5 lowest) with dual-rod 5+3 hour count chimes that illuminate both rods simultaneously.",
+                "Added three physically modeled real-clock chime voices—Brass Tubular, Steel Rod (Hermle style), and Bronze Tower—with realistic hammer-strike transients, stereo rod placement, and full-hour 4 o'clock previews.",
+                "Repaired Chime Boost with a clean +8 dB studio loudness chain (145 Hz sub-bass trim, warm speaker-presence shelf, slow-envelope RMS sustain compression, and lookahead limiting) for an unmistakable boost without distortion.",
+                "Upgraded the Chime Pitch slider into a 12-key Musical Key selector (C through B) paired with an interactive, note-labeled Chime Rod Visualizer where you can tap any rod to ring its exact note."
+            )
+        ),
+        ChangelogEntry(
             versionName = "5.2.1",
             buildNumber = 8,
-            releaseTag = "Current",
+            releaseTag = "Release",
             headline = "Update Verification Release, Card Polish & Auto-Publish",
             changes = listOf(
                 "Upgraded the GitHub Actions release pipeline to automatically build and publish a signed release APK whenever a new app version is pushed to main, while keeping version tags and manual runs supported.",

@@ -19,8 +19,10 @@ import com.example.data.GitHubUpdateState
 import com.example.model.AppFontStyle
 import com.example.model.AppTheme
 import com.example.model.ChimeQuarter
+import com.example.model.ChimeVoiceStyle
 import com.example.model.ClockMelody
 import com.example.model.ClockSettings
+import com.example.model.MusicalKeyMath
 import com.example.model.NextChimeInfo
 import com.example.model.NightstandOrientation
 import com.example.model.NightstandStyle
@@ -28,6 +30,7 @@ import com.example.model.PlaybackState
 import com.example.model.RoomAcoustics
 import com.example.model.ScheduleMath
 import com.example.model.TickTockStyle
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -373,7 +376,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun previewQuarter(quarter: ChimeQuarter, strikeCount: Int = 3) {
+    fun previewQuarter(quarter: ChimeQuarter, strikeCount: Int = 4) {
         val settings = uiState.value.settings
         ChimeAudioEngine.playChimeAsync(
             context = appContext,
@@ -390,7 +393,25 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playTuningReference() {
-        ChimeAudioEngine.playReferenceTone(appContext, uiState.value.settings)
+        val settings = uiState.value.settings
+        val keyLabel = MusicalKeyMath.formatKeyLabel(settings.selectedMelody, settings.pitchSemitones)
+        ChimeAudioEngine.playReferenceTone(appContext, settings, label = keyLabel)
+    }
+
+    fun strikeSingleRod(rodIndex: Int) {
+        val settings = uiState.value.settings
+        val rods = MusicalKeyMath.rodsForMelody(settings.selectedMelody)
+        val notes = MusicalKeyMath.transposedNoteLabels(settings.selectedMelody, settings.pitchSemitones)
+        val safeIdx = rodIndex.coerceIn(0, (rods.size - 1).coerceAtLeast(0))
+        val noteName = notes.getOrElse(safeIdx) { "" }
+        val badge = rods.getOrNull(safeIdx)?.badgeLabel
+        val displayNote = if (badge != null) "Bell $badge ($noteName)" else noteName
+        ChimeAudioEngine.playSingleRodAsync(
+            context = appContext,
+            settings = settings,
+            rodIndex = safeIdx,
+            noteLabel = displayNote
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -403,24 +424,39 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(selectedMelody = melody)
         }
         if (audition) {
-            val auditionQuarter = if (melody == ClockMelody.BLACK_FOREST_CUCKOO) {
-                ChimeQuarter.HALF_PAST
-            } else {
-                ChimeQuarter.QUARTER_PAST
-            }
+            // Full hour preview with 4 o'clock chimes across all styles
             ChimeAudioEngine.playChimeAsync(
                 context = appContext,
                 settings = updatedPreview,
-                quarter = auditionQuarter,
-                hour12 = 3,
+                quarter = ChimeQuarter.ON_THE_HOUR,
+                hour12 = 4,
                 includeMelody = true,
-                includeHourStrikes = false
+                includeHourStrikes = true
+            )
+        }
+    }
+
+    fun selectChimeVoiceStyle(voiceStyle: ChimeVoiceStyle, audition: Boolean = true) {
+        val updatedPreview = uiState.value.settings.copy(chimeVoiceStyle = voiceStyle)
+        mutateSettings(reschedule = false, syncTile = false) {
+            it.copy(chimeVoiceStyle = voiceStyle)
+        }
+        if (audition) {
+            // Full hour preview with 4 o'clock chimes so both phrases and hour strikes are heard
+            ChimeAudioEngine.playChimeAsync(
+                context = appContext,
+                settings = updatedPreview,
+                quarter = ChimeQuarter.ON_THE_HOUR,
+                hour12 = 4,
+                includeMelody = true,
+                includeHourStrikes = true
             )
         }
     }
 
     fun setPitchSemitones(semitones: Float) {
-        val snapped = (kotlin.math.round(semitones * 2f) / 2f).coerceIn(-6f, 6f)
+        // Snap cleanly to whole semitones across all 12 musical keys (C through B)
+        val snapped = semitones.roundToInt().toFloat().coerceIn(-6f, 6f)
         mutateSettings(reschedule = false, syncTile = false) {
             it.copy(pitchSemitones = snapped)
         }
@@ -439,7 +475,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
             context = appContext,
             settings = current,
             quarter = ChimeQuarter.QUARTER_PAST,
-            hour12 = 3,
+            hour12 = 4,
             includeMelody = true,
             includeHourStrikes = false
         )
@@ -476,7 +512,15 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         mutateSettings(reschedule = false, syncTile = false) {
             it.copy(chimeBoostEnabled = enabled)
         }
-        ChimeAudioEngine.playReferenceTone(appContext, updatedPreview)
+        // Play a crisp 1st-quarter phrase so the +8 dB Boost loudness & clarity lift is unmistakable
+        ChimeAudioEngine.playChimeAsync(
+            context = appContext,
+            settings = updatedPreview,
+            quarter = ChimeQuarter.QUARTER_PAST,
+            hour12 = 4,
+            includeMelody = true,
+            includeHourStrikes = false
+        )
     }
 
     fun setAcoustics(acoustics: RoomAcoustics) {
