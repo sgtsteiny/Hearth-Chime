@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -77,6 +79,8 @@ import androidx.navigation.compose.rememberNavController
 import com.example.BuildConfig
 import com.example.R
 import com.example.background.ChimeQuickSettingsTileService
+import com.example.data.GitHubUpdateChecker
+import com.example.data.GitHubUpdateState
 import com.example.ui.screens.AppearanceScreen
 import com.example.ui.screens.ChangelogScreen
 import com.example.ui.screens.ChimeStudioScreen
@@ -188,6 +192,20 @@ fun HearthChimeApp(
                 snackbarHostState.showSnackbar(
                     "Open your Quick Settings drop-down, tap Edit, and drag Hearth Chime in."
                 )
+            }
+        }
+    }
+
+    val onOpenGitHubUrl: (String) -> Unit = { rawUrl ->
+        val safeUrl = GitHubUpdateChecker.sanitizeReleaseUrl(rawUrl)
+        try {
+            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(viewIntent)
+        } catch (_: Exception) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Open $safeUrl in your browser to view releases.")
             }
         }
     }
@@ -357,7 +375,11 @@ fun HearthChimeApp(
                             )
                         }
                         composable(ROUTE_CHANGELOG) {
-                            ChangelogScreen()
+                            ChangelogScreen(
+                                updateState = state.githubUpdate,
+                                onCheckForUpdates = { viewModel.checkForGitHubUpdates(force = true) },
+                                onOpenGitHubUrl = onOpenGitHubUrl
+                            )
                         }
                     }
                 }
@@ -533,15 +555,20 @@ private fun DrawerMenuContent(
                 },
                 label = { Text(stringResource(item.labelRes)) },
                 badge = {
+                    val availableUpdate = state.githubUpdate as? GitHubUpdateState.UpdateAvailable
                     Surface(
-                        color = palette.accent.copy(alpha = 0.2f),
+                        color = if (availableUpdate != null) palette.accent else palette.accent.copy(alpha = 0.2f),
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Text(
-                            text = "v${BuildConfig.VERSION_NAME}",
+                            text = if (availableUpdate != null) {
+                                "New v${availableUpdate.latestVersion}"
+                            } else {
+                                "v${BuildConfig.VERSION_NAME}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = palette.accentBright,
+                            color = if (availableUpdate != null) palette.onAccent else palette.accentBright,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }

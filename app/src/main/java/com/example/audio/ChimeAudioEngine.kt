@@ -169,6 +169,10 @@ object ChimeAudioEngine {
         },
         includeHourStrikes: Boolean = (quarter == ChimeQuarter.ON_THE_HOUR && settings.playHourStrikes)
     ) {
+        if (CallStateMonitor.isCallActive(context)) {
+            stopChime()
+            return
+        }
         val sessionId = beginNewSession()
         runChimeForSession(
             sessionId = sessionId,
@@ -195,6 +199,10 @@ object ChimeAudioEngine {
         },
         includeHourStrikes: Boolean = (quarter == ChimeQuarter.ON_THE_HOUR && settings.playHourStrikes)
     ) {
+        if (CallStateMonitor.isCallActive(context)) {
+            stopChime()
+            return
+        }
         val sessionId = beginNewSession()
         val job = engineScope.launch {
             runChimeForSession(
@@ -220,6 +228,10 @@ object ChimeAudioEngine {
      * Plays a single crisp reference tone (or cuckoo call) when adjusting pitch, boost, acoustics, or volume.
      */
     fun playReferenceTone(context: Context, settings: ClockSettings, label: String? = null) {
+        if (CallStateMonitor.isCallActive(context)) {
+            stopChime()
+            return
+        }
         val sessionId = beginNewSession()
         val job = engineScope.launch {
             val events = MelodyLibrary.buildReferenceTone(settings.selectedMelody)
@@ -251,17 +263,17 @@ object ChimeAudioEngine {
      * Plays a short two-beat tick-tock audition when choosing a tick-tock style.
      */
     fun previewTickTockStyle(context: Context, style: TickTockStyle, volume: Float) {
-        if (isPlayingChime()) return
+        if (isPlayingChime() || CallStateMonitor.isCallActive(context)) return
         tickPreviewJob?.cancel()
         val appCtx = context.applicationContext
         tickPreviewJob = engineScope.launch {
             ensureTickPoolLoaded(appCtx, style)
             delay(80L)
-            if (isActive && !isPlayingChime()) {
+            if (isActive && !isPlayingChime() && !CallStateMonitor.isCallActive(appCtx)) {
                 playTickTockStep(appCtx, style = style, isTick = true, volume = volume)
             }
             delay(650L)
-            if (isActive && !isPlayingChime()) {
+            if (isActive && !isPlayingChime() && !CallStateMonitor.isCallActive(appCtx)) {
                 playTickTockStep(appCtx, style = style, isTick = false, volume = volume)
             }
         }
@@ -269,10 +281,10 @@ object ChimeAudioEngine {
 
     /**
      * Plays one mechanical clock escapement step ("tick" or "tock") in the selected style
-     * via the preloaded SoundPool (Media channel). Automatically skipped while a chime rings.
+     * via the preloaded SoundPool (Media channel). Automatically skipped while a chime rings or call is active.
      */
     fun playTickTockStep(context: Context, style: TickTockStyle, isTick: Boolean, volume: Float) {
-        if (isPlayingChime() || volume <= 0.01f) return
+        if (isPlayingChime() || volume <= 0.01f || CallStateMonitor.isCallActive(context)) return
         val gain = perceptualVolumeGain(volume).coerceIn(0.02f, 1.0f)
 
         val playedImmediately = synchronized(tickPoolLock) {
@@ -522,9 +534,13 @@ object ChimeAudioEngine {
 
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         var focusRequest: AudioFocusRequest? = null
+        var legacyFocusListener: AudioManager.OnAudioFocusChangeListener? = null
+        var unregisterCallListener: (() -> Unit)? = null
         var localVisualizerJob: Job? = null
 
         try {
+            if (CallStateMonitor.isCallActive(context)) return@withContext
+
             val needsRender = isTempFile || !wavFile.exists() || wavFile.length() < 1024L
             if (needsRender) {
                 val stereoPcm = renderStereoPolyphonicSequence(
@@ -556,12 +572,33 @@ object ChimeAudioEngine {
                 wavFile.setLastModified(System.currentTimeMillis())
             }
 
-            if (!isActive || playbackSessionCounter.get() != sessionId) return@withContext
+            if (!isActive || playbackSessionCounter.get() != sessionId || CallStateMonitor.isCallActive(context)) {
+                return@withContext
+            }
 
             playbackMutex.withLock {
-                if (!isActive || playbackSessionCounter.get() != sessionId) return@withLock
+                if (!isActive || playbackSessionCounter.get() != sessionId || CallStateMonitor.isCallActive(context)) {
+                    return@withLock
+                }
 
-                focusRequest = requestAudioFocus(audioManager)
+                val onInterruption = {
+                    if (playbackSessionCounter.get() == sessionId) {
+                        stopChime()
+                    }
+                }
+                val focusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+                    if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+                        focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                    ) {
+                        onInterruption()
+                    }
+                }
+                legacyFocusListener = focusListener
+                focusRequest = requestAudioFocus(audioManager, focusListener)
+                unregisterCallListener = CallStateMonitor.registerModeListener(context) { callActive ->
+                    if (callActive) onInterruption()
+                }
+
                 val initialGain = perceptualVolumeGain(liveChimeVolume)
                 val mediaPlayer = MediaPlayer().apply {
                     setAudioAttributes(
@@ -576,7 +613,7 @@ object ChimeAudioEngine {
                 }
 
                 synchronized(playerLock) {
-                    if (playbackSessionCounter.get() != sessionId) {
+                    if (playbackSessionCounter.get() != sessionId || CallStateMonitor.isCallActive(context)) {
                         releaseMediaPlayer(mediaPlayer)
                         return@withLock
                     }
@@ -596,6 +633,10 @@ object ChimeAudioEngine {
                         val waitMs = (startedAt + event.startMs) - System.currentTimeMillis()
                         if (waitMs > 0) delay(waitMs)
                         if (!isActive || playbackSessionCounter.get() != sessionId) break
+                        if (CallStateMonitor.isCallActive(context)) {
+                            onInterruption()
+                            break
+                        }
                         _playbackState.value = _playbackState.value.copy(
                             activeRodIndex = event.rodIndex,
                             activeStrikeCount = if (event.isHourStrike) {
@@ -631,7 +672,11 @@ object ChimeAudioEngine {
                         }
                     }
                     try {
-                        mediaPlayer.start()
+                        if (CallStateMonitor.isCallActive(context)) {
+                            if (cont.isActive) cont.resume(Unit)
+                        } else {
+                            mediaPlayer.start()
+                        }
                     } catch (_: Exception) {
                         if (cont.isActive) cont.resume(Unit)
                     }
@@ -646,8 +691,9 @@ object ChimeAudioEngine {
             }
         } catch (_: Exception) {
         } finally {
+            unregisterCallListener?.invoke()
             localVisualizerJob?.cancel()
-            abandonAudioFocus(audioManager, focusRequest)
+            abandonAudioFocus(audioManager, focusRequest, legacyFocusListener)
             if (isTempFile) {
                 try {
                     wavFile.delete()
@@ -1218,7 +1264,10 @@ object ChimeAudioEngine {
         return out
     }
 
-    private fun requestAudioFocus(audioManager: AudioManager?): AudioFocusRequest? {
+    private fun requestAudioFocus(
+        audioManager: AudioManager?,
+        listener: AudioManager.OnAudioFocusChangeListener
+    ): AudioFocusRequest? {
         if (audioManager == null) return null
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -1228,6 +1277,7 @@ object ChimeAudioEngine {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
                 )
+                .setOnAudioFocusChangeListener(listener)
                 .setWillPauseWhenDucked(false)
                 .build()
             audioManager.requestAudioFocus(req)
@@ -1235,7 +1285,7 @@ object ChimeAudioEngine {
         } else {
             @Suppress("DEPRECATION")
             audioManager.requestAudioFocus(
-                null,
+                listener,
                 AudioManager.STREAM_NOTIFICATION,
                 AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
             )
@@ -1243,13 +1293,17 @@ object ChimeAudioEngine {
         }
     }
 
-    private fun abandonAudioFocus(audioManager: AudioManager?, request: AudioFocusRequest?) {
+    private fun abandonAudioFocus(
+        audioManager: AudioManager?,
+        request: AudioFocusRequest?,
+        listener: AudioManager.OnAudioFocusChangeListener?
+    ) {
         if (audioManager == null) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && request != null) {
             audioManager.abandonAudioFocusRequest(request)
         } else {
             @Suppress("DEPRECATION")
-            audioManager.abandonAudioFocus(null)
+            audioManager.abandonAudioFocus(listener)
         }
     }
 }

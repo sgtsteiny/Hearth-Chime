@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import com.example.audio.CallStateMonitor
 import com.example.data.ClockPreferencesRepository
 import com.example.model.ChimeQuarter
 import com.example.model.ScheduleMath
@@ -31,7 +32,10 @@ class ChimeAlarmReceiver : BroadcastReceiver() {
                 val snapped = snapToNearestQuarterIfClose(now)
                 val quarter = ChimeQuarter.fromMinute(snapped.get(Calendar.MINUTE))
 
-                if (quarter != null && ScheduleMath.shouldChimeAt(settings, snapped)) {
+                if (quarter != null &&
+                    ScheduleMath.shouldChimeAt(settings, snapped) &&
+                    !CallStateMonitor.isCallActive(appContext)
+                ) {
                     val epochMinute = snapped.timeInMillis / 60_000L
                     if (repo.claimQuarterEpochMinute(epochMinute)) {
                         val hour24 = snapped.get(Calendar.HOUR_OF_DAY)

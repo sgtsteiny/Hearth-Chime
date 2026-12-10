@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Bedtime
@@ -274,6 +275,13 @@ private fun ClockHeaderAndStatus(
 
         val settings = state.settings
         val (icon, statusText, badgeColor, contentTint) = when {
+            state.isCallActive -> Quad(
+                Icons.Filled.PhoneInTalk,
+                "Call active · Clock sounds paused",
+                palette.statusQuiet.copy(alpha = 0.24f),
+                palette.statusQuiet
+            )
+
             state.playback.isPlaying -> Quad(
                 Icons.Filled.NotificationsActive,
                 if (state.playback.activeStrikeCount > 0 && state.playback.totalHourStrikes > 0) {

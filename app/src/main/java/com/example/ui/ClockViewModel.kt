@@ -9,10 +9,13 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.CallStateMonitor
 import com.example.audio.ChimeAudioEngine
 import com.example.background.ChimeAlarmScheduler
 import com.example.background.ChimeQuickSettingsTileService
 import com.example.data.ClockPreferencesRepository
+import com.example.data.GitHubUpdateChecker
+import com.example.data.GitHubUpdateState
 import com.example.model.AppFontStyle
 import com.example.model.AppTheme
 import com.example.model.ChimeQuarter
@@ -44,9 +47,11 @@ data class ClockUiState(
     val isQuietNow: Boolean = false,
     val isNightstandMode: Boolean = false,
     val isAppForeground: Boolean = true,
+    val isCallActive: Boolean = false,
     val exactAlarmGranted: Boolean = true,
     val notificationPermissionGranted: Boolean = true,
-    val isDeviceNotificationMuted: Boolean = false
+    val isDeviceNotificationMuted: Boolean = false,
+    val githubUpdate: GitHubUpdateState = GitHubUpdateState.Idle
 )
 
 class ClockViewModel(application: Application) : AndroidViewModel(application) {
@@ -58,11 +63,15 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     private val currentTimeMillis = MutableStateFlow(System.currentTimeMillis())
     private val isNightstandMode = MutableStateFlow(false)
     private val isForegroundFlow = MutableStateFlow(true)
+    private val isCallActiveFlow = MutableStateFlow(CallStateMonitor.isCallActive(appContext))
     private val exactAlarmGranted = MutableStateFlow(ChimeAlarmScheduler.canScheduleExactAlarms(appContext))
     private val notificationGranted = MutableStateFlow(checkNotificationPermission())
     private val deviceNotifMuted = MutableStateFlow(checkDeviceNotificationMuted())
+    private val githubUpdateFlow = MutableStateFlow<GitHubUpdateState>(GitHubUpdateState.Idle)
 
     private var clockLoopJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var unregisterCallModeListener: (() -> Unit)? = null
     private var lastTickSecond = -1L
 
     // Minute-level memoization so ScheduleMath doesn't scan 680 quarters on every second tick
@@ -75,20 +84,35 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         val exact: Boolean,
         val notif: Boolean,
         val muted: Boolean,
-        val foreground: Boolean
+        val foreground: Boolean,
+        val callActive: Boolean,
+        val githubUpdate: GitHubUpdateState
     )
+
+    private val systemFlagsFlow = combine(
+        combine(exactAlarmGranted, notificationGranted, deviceNotifMuted) { exact, notif, muted ->
+            Triple(exact, notif, muted)
+        },
+        combine(isForegroundFlow, isCallActiveFlow, githubUpdateFlow) { fg, call, update ->
+            Triple(fg, call, update)
+        }
+    ) { perms, runtime ->
+        SystemFlags(
+            exact = perms.first,
+            notif = perms.second,
+            muted = perms.third,
+            foreground = runtime.first,
+            callActive = runtime.second,
+            githubUpdate = runtime.third
+        )
+    }
 
     val uiState: StateFlow<ClockUiState> = combine(
         repository.settingsFlow,
         ChimeAudioEngine.playbackState,
         currentTimeMillis,
         isNightstandMode,
-        combine(
-            exactAlarmGranted,
-            notificationGranted,
-            deviceNotifMuted,
-            isForegroundFlow
-        ) { exact, notif, muted, fg -> SystemFlags(exact, notif, muted, fg) }
+        systemFlagsFlow
     ) { settings, playback, nowMs, nightstand, sys ->
         val epochMinute = nowMs / 60_000L
         if (epochMinute != cachedScheduleMinute || settings != cachedScheduleSettings) {
@@ -106,14 +130,17 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
             isQuietNow = cachedIsQuietNow,
             isNightstandMode = nightstand,
             isAppForeground = sys.foreground,
+            isCallActive = sys.callActive,
             exactAlarmGranted = sys.exact,
             notificationPermissionGranted = sys.notif,
-            isDeviceNotificationMuted = sys.muted
+            isDeviceNotificationMuted = sys.muted,
+            githubUpdate = sys.githubUpdate
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = ClockUiState(
+            isCallActive = CallStateMonitor.isCallActive(appContext),
             exactAlarmGranted = ChimeAlarmScheduler.canScheduleExactAlarms(appContext),
             notificationPermissionGranted = checkNotificationPermission(),
             isDeviceNotificationMuted = checkDeviceNotificationMuted()
@@ -126,7 +153,9 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
             ChimeAlarmScheduler.syncSchedule(appContext, initial)
             ChimeQuickSettingsTileService.requestTileUpdate(appContext)
         }
+        attachForegroundCallListener()
         startAdaptiveClockLoop()
+        checkForGitHubUpdates(force = false)
     }
 
     /**
@@ -177,13 +206,22 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         val second = cal.get(Calendar.SECOND)
         val minute = cal.get(Calendar.MINUTE)
 
+        // Sync active-call state on every foreground step (covers API < 31 alongside API 31+ mode listener)
+        val callActive = CallStateMonitor.isCallActive(appContext)
+        if (isCallActiveFlow.value != callActive) {
+            isCallActiveFlow.value = callActive
+            if (callActive) {
+                ChimeAudioEngine.stopChime()
+            }
+        }
+
         // Check device notification mute periodically (once every 5s or on minute mark) instead of 10x/sec
         if (second % 5 == 0) {
             deviceNotifMuted.value = checkDeviceNotificationMuted()
         }
 
         // 1. Live foreground quarter-hour chime trigger (deduped via DataStore epochMinute)
-        if (second in 0..3) {
+        if (second in 0..3 && !callActive) {
             val quarter = ChimeQuarter.fromMinute(minute)
             if (quarter != null && ScheduleMath.shouldChimeAt(settings, cal)) {
                 val epochMinute = nowMs / 60_000L
@@ -205,8 +243,10 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // 2. Optional foreground mechanical tick-tock via lightweight SoundPool
-        val shouldTick = if (state.isNightstandMode) {
+        // 2. Optional foreground mechanical tick-tock via lightweight SoundPool (silenced during active calls)
+        val shouldTick = if (callActive) {
+            false
+        } else if (state.isNightstandMode) {
             settings.tickTockEnabled &&
                 settings.tickTockInNightstand &&
                 !settings.quickMuted &&
@@ -228,13 +268,39 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun attachForegroundCallListener() {
+        unregisterCallModeListener?.invoke()
+        val nowActive = CallStateMonitor.isCallActive(appContext)
+        isCallActiveFlow.value = nowActive
+        if (nowActive) ChimeAudioEngine.stopChime()
+        unregisterCallModeListener = CallStateMonitor.registerModeListener(appContext) { active ->
+            isCallActiveFlow.value = active
+            if (active) {
+                ChimeAudioEngine.stopChime()
+            }
+        }
+    }
+
+    fun checkForGitHubUpdates(force: Boolean = true) {
+        if (!force && githubUpdateFlow.value !is GitHubUpdateState.Idle) return
+        if (githubUpdateFlow.value is GitHubUpdateState.Checking) return
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
+            githubUpdateFlow.value = GitHubUpdateState.Checking
+            githubUpdateFlow.value = GitHubUpdateChecker.fetchLatestRelease()
+        }
+    }
+
     fun onForegroundChanged(foreground: Boolean) {
         isForegroundFlow.value = foreground
         if (foreground) {
             refreshPermissions()
+            attachForegroundCallListener()
             startAdaptiveClockLoop()
         } else {
-            // Stop foreground loop & release SoundPool immediately to eliminate background battery drain
+            // Stop foreground loop, call listener & release SoundPool immediately to eliminate background battery drain
+            unregisterCallModeListener?.invoke()
+            unregisterCallModeListener = null
             clockLoopJob?.cancel()
             clockLoopJob = null
             ChimeAudioEngine.releaseTickPool()
@@ -559,7 +625,10 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        unregisterCallModeListener?.invoke()
+        unregisterCallModeListener = null
         clockLoopJob?.cancel()
+        updateCheckJob?.cancel()
         ChimeAudioEngine.releaseTickPool()
         super.onCleared()
     }

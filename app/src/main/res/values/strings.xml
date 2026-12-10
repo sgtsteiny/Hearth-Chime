@@ -22,6 +22,9 @@
     <string name="action_enable_alarms">Allow Exact Chimes</string>
     <string name="action_enable_notifications">Allow Notifications</string>
     <string name="action_add_quick_tile">Add to Quick Settings</string>
+    <string name="action_check_updates">Check Now</string>
+    <string name="action_open_github_releases">Open GitHub Releases</string>
+    <string name="action_open_github_repo">Open GitHub Repo</string>
 
     <string name="cd_open_drawer">Open navigation menu</string>
     <string name="cd_clock_dial">Antique heirloom grandfather clock dial</string>

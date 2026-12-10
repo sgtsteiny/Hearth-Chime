@@ -13,6 +13,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.audio.CallStateMonitor
 import com.example.audio.ChimeAudioEngine
 import com.example.data.ClockPreferencesRepository
 import com.example.model.ChimeQuarter
@@ -69,7 +70,10 @@ class ChimePlaybackService : Service() {
             try {
                 val repo = ClockPreferencesRepository(applicationContext)
                 val settings = repo.getCurrentSettings()
-                if (!settings.quickMuted && settings.chimesEnabled) {
+                if (!settings.quickMuted &&
+                    settings.chimesEnabled &&
+                    !CallStateMonitor.isCallActive(applicationContext)
+                ) {
                     ChimeAudioEngine.playChimeBlocking(
                         context = applicationContext,
                         settings = settings,

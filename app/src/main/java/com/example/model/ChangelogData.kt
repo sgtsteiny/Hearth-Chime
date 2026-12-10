@@ -15,9 +15,21 @@ data class ChangelogEntry(
 object ChangelogRepository {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionName = "5.2",
+            buildNumber = 7,
+            releaseTag = "Latest",
+            headline = "GitHub Releases Updates & Active-Call Auto-Mute",
+            changes = listOf(
+                "Linked Hearth Chime directly to the sgtsteiny/Hearth-Chime GitHub repository with automatic in-app GitHub Releases checking, drawer update badge, and one-tap browser download.",
+                "Automatically mutes all clock audio—scheduled chimes, background alarms, manual previews, and pendulum tick-tock—whenever a phone or VoIP call is ringing or active, stopping any ringing chime immediately.",
+                "Seamlessly restores your exact chime and tick-tock settings the moment your call ends without requiring invasive phone permissions.",
+                "Added a GitHub Actions signed release workflow so pushing a version tag automatically builds and publishes a signed release APK on GitHub Releases."
+            )
+        ),
+        ChangelogEntry(
             versionName = "5.1",
             buildNumber = 6,
-            releaseTag = "Latest",
+            releaseTag = "Release",
             headline = "Live Volume Fix, Studio-Clean Chimes, Reworked Westminster & Cuckoo Clock",
             changes = listOf(
                 "Fixed the in-app Chime Volume slider so it adjusts playing chimes live across a natural perceptual range (10% whisper to 100% full) and plays a crisp preview bell on release when idle.",
