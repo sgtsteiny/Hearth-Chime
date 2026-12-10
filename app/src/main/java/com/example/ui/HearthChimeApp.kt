@@ -377,6 +377,8 @@ fun HearthChimeApp(
                         composable(ROUTE_CHANGELOG) {
                             ChangelogScreen(
                                 updateState = state.githubUpdate,
+                                lastCheckedMillis = state.lastUpdateCheckMillis,
+                                onAutoCheckForUpdates = { viewModel.checkForGitHubUpdates(force = false) },
                                 onCheckForUpdates = { viewModel.checkForGitHubUpdates(force = true) },
                                 onOpenGitHubUrl = onOpenGitHubUrl
                             )

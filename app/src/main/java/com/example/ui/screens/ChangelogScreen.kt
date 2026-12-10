@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,11 +41,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,15 +61,24 @@ import com.example.data.GitHubUpdateState
 import com.example.model.ChangelogEntry
 import com.example.model.ChangelogRepository
 import com.example.ui.theme.HearthTheme
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ChangelogScreen(
     updateState: GitHubUpdateState,
+    lastCheckedMillis: Long?,
+    onAutoCheckForUpdates: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenGitHubUrl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = HearthTheme.palette
+
+    LaunchedEffect(Unit) {
+        onAutoCheckForUpdates()
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -145,6 +162,7 @@ fun ChangelogScreen(
             item {
                 GitHubUpdatesCard(
                     updateState = updateState,
+                    lastCheckedMillis = lastCheckedMillis,
                     onCheckForUpdates = onCheckForUpdates,
                     onOpenGitHubUrl = onOpenGitHubUrl
                 )
@@ -165,6 +183,7 @@ fun ChangelogScreen(
 @Composable
 private fun GitHubUpdatesCard(
     updateState: GitHubUpdateState,
+    lastCheckedMillis: Long?,
     onCheckForUpdates: () -> Unit,
     onOpenGitHubUrl: (String) -> Unit
 ) {
@@ -222,6 +241,7 @@ private fun GitHubUpdatesCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val repoLinkDescription = stringResource(R.string.cd_open_github_repo)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -229,7 +249,17 @@ private fun GitHubUpdatesCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .semantics { contentDescription = repoLinkDescription }
+                        .clickable(
+                            role = Role.Button,
+                            onClick = { onOpenGitHubUrl(GitHubUpdateChecker.REPO_URL) }
+                        )
+                        .padding(end = 8.dp)
+                        .testTag("github_repo_link")
                 ) {
                     Icon(
                         imageVector = when (updateState) {
@@ -248,11 +278,24 @@ private fun GitHubUpdatesCard(
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.textPrimary
                         )
-                        Text(
-                            text = GitHubUpdateChecker.REPO_SLUG,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.accentBright
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = GitHubUpdateChecker.REPO_SLUG,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.accentBright,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                tint = palette.accentBright.copy(alpha = 0.85f),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
                     }
                 }
                 Surface(
@@ -317,7 +360,7 @@ private fun GitHubUpdatesCard(
 
                 is GitHubUpdateState.NoReleasesYet -> {
                     Text(
-                        text = "Connected to ${GitHubUpdateChecker.REPO_SLUG}. Push a version tag like v${BuildConfig.VERSION_NAME} to publish your first signed APK release.",
+                        text = "Connected to ${GitHubUpdateChecker.REPO_SLUG}. Push a new version to main (or a v${BuildConfig.VERSION_NAME} tag) to publish your first signed APK release.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textMuted
                     )
@@ -336,6 +379,30 @@ private fun GitHubUpdatesCard(
                         text = "Tap Check Now to look for newer signed releases on GitHub.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textMuted
+                    )
+                }
+            }
+
+            if (lastCheckedMillis != null && !isChecking) {
+                val formattedCheckTime = remember(lastCheckedMillis) {
+                    DateFormat.getTimeInstance(DateFormat.SHORT, Locale.getDefault())
+                        .format(Date(lastCheckedMillis))
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.testTag("github_last_checked_label")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Schedule,
+                        contentDescription = null,
+                        tint = palette.textMuted.copy(alpha = 0.8f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Last checked at $formattedCheckTime",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textMuted.copy(alpha = 0.85f)
                     )
                 }
             }

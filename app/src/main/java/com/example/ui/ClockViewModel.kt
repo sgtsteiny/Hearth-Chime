@@ -51,7 +51,8 @@ data class ClockUiState(
     val exactAlarmGranted: Boolean = true,
     val notificationPermissionGranted: Boolean = true,
     val isDeviceNotificationMuted: Boolean = false,
-    val githubUpdate: GitHubUpdateState = GitHubUpdateState.Idle
+    val githubUpdate: GitHubUpdateState = GitHubUpdateState.Idle,
+    val lastUpdateCheckMillis: Long? = null
 )
 
 class ClockViewModel(application: Application) : AndroidViewModel(application) {
@@ -68,6 +69,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     private val notificationGranted = MutableStateFlow(checkNotificationPermission())
     private val deviceNotifMuted = MutableStateFlow(checkDeviceNotificationMuted())
     private val githubUpdateFlow = MutableStateFlow<GitHubUpdateState>(GitHubUpdateState.Idle)
+    private val lastUpdateCheckMillisFlow = MutableStateFlow<Long?>(null)
 
     private var clockLoopJob: Job? = null
     private var updateCheckJob: Job? = null
@@ -86,24 +88,26 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         val muted: Boolean,
         val foreground: Boolean,
         val callActive: Boolean,
-        val githubUpdate: GitHubUpdateState
+        val githubUpdate: GitHubUpdateState,
+        val lastUpdateCheckMillis: Long?
     )
 
     private val systemFlagsFlow = combine(
         combine(exactAlarmGranted, notificationGranted, deviceNotifMuted) { exact, notif, muted ->
             Triple(exact, notif, muted)
         },
-        combine(isForegroundFlow, isCallActiveFlow, githubUpdateFlow) { fg, call, update ->
-            Triple(fg, call, update)
+        combine(isForegroundFlow, isCallActiveFlow, githubUpdateFlow, lastUpdateCheckMillisFlow) { fg, call, update, checkedAt ->
+            Pair(Pair(fg, call), Pair(update, checkedAt))
         }
     ) { perms, runtime ->
         SystemFlags(
             exact = perms.first,
             notif = perms.second,
             muted = perms.third,
-            foreground = runtime.first,
-            callActive = runtime.second,
-            githubUpdate = runtime.third
+            foreground = runtime.first.first,
+            callActive = runtime.first.second,
+            githubUpdate = runtime.second.first,
+            lastUpdateCheckMillis = runtime.second.second
         )
     }
 
@@ -134,7 +138,8 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
             exactAlarmGranted = sys.exact,
             notificationPermissionGranted = sys.notif,
             isDeviceNotificationMuted = sys.muted,
-            githubUpdate = sys.githubUpdate
+            githubUpdate = sys.githubUpdate,
+            lastUpdateCheckMillis = sys.lastUpdateCheckMillis
         )
     }.stateIn(
         scope = viewModelScope,
@@ -282,12 +287,22 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForGitHubUpdates(force: Boolean = true) {
-        if (!force && githubUpdateFlow.value !is GitHubUpdateState.Idle) return
-        if (githubUpdateFlow.value is GitHubUpdateState.Checking) return
+        val currentState = githubUpdateFlow.value
+        if (currentState is GitHubUpdateState.Checking) return
+        if (!force) {
+            val lastChecked = lastUpdateCheckMillisFlow.value
+            val isFreshSuccess = (currentState is GitHubUpdateState.UpdateAvailable ||
+                currentState is GitHubUpdateState.UpToDate) &&
+                lastChecked != null &&
+                (System.currentTimeMillis() - lastChecked) < UPDATE_CHECK_FRESHNESS_MS
+            if (isFreshSuccess) return
+        }
         updateCheckJob?.cancel()
         updateCheckJob = viewModelScope.launch {
             githubUpdateFlow.value = GitHubUpdateState.Checking
-            githubUpdateFlow.value = GitHubUpdateChecker.fetchLatestRelease()
+            val result = GitHubUpdateChecker.fetchLatestRelease()
+            githubUpdateFlow.value = result
+            lastUpdateCheckMillisFlow.value = System.currentTimeMillis()
         }
     }
 
@@ -631,5 +646,9 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         updateCheckJob?.cancel()
         ChimeAudioEngine.releaseTickPool()
         super.onCleared()
+    }
+
+    companion object {
+        private const val UPDATE_CHECK_FRESHNESS_MS = 2 * 60 * 1000L
     }
 }

@@ -15,9 +15,20 @@ data class ChangelogEntry(
 object ChangelogRepository {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionName = "5.2.1",
+            buildNumber = 8,
+            releaseTag = "Current",
+            headline = "Update Verification Release, Card Polish & Auto-Publish",
+            changes = listOf(
+                "Upgraded the GitHub Actions release pipeline to automatically build and publish a signed release APK whenever a new app version is pushed to main, while keeping version tags and manual runs supported.",
+                "Added a live 'Last checked' timestamp to the GitHub Updates card so manual and automatic release checks give immediate visual confirmation.",
+                "Added smart auto-refresh when opening Changelog & Updates if the previous release check is stale or failed, and made the sgtsteiny/Hearth-Chime header link directly to the repository."
+            )
+        ),
+        ChangelogEntry(
             versionName = "5.2",
             buildNumber = 7,
-            releaseTag = "Latest",
+            releaseTag = "Release",
             headline = "GitHub Releases Updates & Active-Call Auto-Mute",
             changes = listOf(
                 "Linked Hearth Chime directly to the sgtsteiny/Hearth-Chime GitHub repository with automatic in-app GitHub Releases checking, drawer update badge, and one-tap browser download.",

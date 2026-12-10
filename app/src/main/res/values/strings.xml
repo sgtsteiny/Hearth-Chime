@@ -37,4 +37,5 @@
     <string name="cd_toggle_tick">Toggle pendulum tick-tock sound</string>
     <string name="cd_open_nightstand">Open keep screen on nightstand clock mode</string>
     <string name="cd_close_nightstand">Close nightstand mode</string>
+    <string name="cd_open_github_repo">Open sgtsteiny Hearth Chime GitHub repository in browser</string>
 </resources>
