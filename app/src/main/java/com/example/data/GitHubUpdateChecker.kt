@@ -8,6 +8,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
 sealed interface GitHubUpdateState {
     data object Idle : GitHubUpdateState
@@ -22,7 +23,10 @@ sealed interface GitHubUpdateState {
         val releaseTitle: String,
         val releaseNotes: String,
         val releaseUrl: String,
-        val publishedDate: String
+        val publishedDate: String,
+        val apkDownloadUrl: String? = null,
+        val apkFileName: String? = null,
+        val apkSizeBytes: Long? = null
     ) : GitHubUpdateState
 
     data object NoReleasesYet : GitHubUpdateState
@@ -40,6 +44,7 @@ object GitHubUpdateChecker {
     const val REPO_SLUG = "sgtsteiny/Hearth-Chime"
     const val REPO_URL = "https://github.com/sgtsteiny/Hearth-Chime"
     const val RELEASES_URL = "https://github.com/sgtsteiny/Hearth-Chime/releases"
+    private const val RELEASE_DOWNLOAD_PREFIX = "$REPO_URL/releases/download/"
     private const val LATEST_RELEASE_API_URL =
         "https://api.github.com/repos/sgtsteiny/Hearth-Chime/releases/latest"
 
@@ -87,7 +92,7 @@ object GitHubUpdateChecker {
         }
     }
 
-    private fun parseReleaseJson(jsonBody: String, currentVersionName: String): GitHubUpdateState {
+    internal fun parseReleaseJson(jsonBody: String, currentVersionName: String): GitHubUpdateState {
         val obj = JSONObject(jsonBody)
         val rawTag = obj.optString("tag_name", "").trim()
         val cleanVersion = rawTag.removePrefix("v").removePrefix("V").trim()
@@ -104,13 +109,38 @@ object GitHubUpdateChecker {
             .joinToString("\n")
         val publishedDate = obj.optString("published_at", "").take(10)
 
+        var selectedApkUrl: String? = null
+        var selectedApkName: String? = null
+        var selectedApkSize: Long? = null
+        val assets = obj.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val assetName = asset.optString("name", "").trim()
+                if (!assetName.endsWith(".apk", ignoreCase = true)) continue
+                val safeDownloadUrl = sanitizeApkDownloadUrl(asset.optString("browser_download_url", ""))
+                    ?: continue
+                val assetSize = asset.optLong("size", -1L).takeIf { it > 0L }
+                val isPreferred = assetName.startsWith("HearthChime", ignoreCase = true)
+                if (selectedApkUrl == null || isPreferred) {
+                    selectedApkUrl = safeDownloadUrl
+                    selectedApkName = assetName
+                    selectedApkSize = assetSize
+                    if (isPreferred) break
+                }
+            }
+        }
+
         return if (isNewerVersion(remote = cleanVersion, current = currentVersionName)) {
             GitHubUpdateState.UpdateAvailable(
                 latestVersion = cleanVersion,
                 releaseTitle = releaseTitle,
                 releaseNotes = conciseNotes,
                 releaseUrl = releaseUrl,
-                publishedDate = publishedDate
+                publishedDate = publishedDate,
+                apkDownloadUrl = selectedApkUrl,
+                apkFileName = selectedApkName,
+                apkSizeBytes = selectedApkSize
             )
         } else {
             GitHubUpdateState.UpToDate(
@@ -125,7 +155,35 @@ object GitHubUpdateChecker {
      */
     fun sanitizeReleaseUrl(rawUrl: String?): String {
         val candidate = rawUrl?.trim().orEmpty()
-        return if (candidate.startsWith(REPO_URL)) candidate else RELEASES_URL
+        val isWithinRepo = candidate == REPO_URL ||
+            candidate.startsWith("$REPO_URL/") ||
+            candidate.startsWith("$REPO_URL?") ||
+            candidate.startsWith("$REPO_URL#")
+        val hasUnsafePattern = candidate.contains("..") || candidate.any { it.isWhitespace() }
+        return if (isWithinRepo && !hasUnsafePattern) candidate else RELEASES_URL
+    }
+
+    /**
+     * Strictly validates direct APK asset download URLs from the official GitHub Releases path.
+     */
+    fun sanitizeApkDownloadUrl(rawUrl: String?): String? {
+        val candidate = rawUrl?.trim().orEmpty()
+        val isValidPrefix = candidate.startsWith(RELEASE_DOWNLOAD_PREFIX)
+        val isApkFile = candidate.endsWith(".apk", ignoreCase = true)
+        val hasUnsafePattern = candidate.contains("..") || candidate.any { it.isWhitespace() }
+        return if (isValidPrefix && isApkFile && !hasUnsafePattern) candidate else null
+    }
+
+    /**
+     * Formats an APK byte length into a concise human-readable label (e.g. "8.4 MB").
+     */
+    fun formatApkSize(bytes: Long?): String? {
+        if (bytes == null || bytes <= 0L) return null
+        return when {
+            bytes >= 1_048_576L -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+            bytes >= 1_024L -> String.format(Locale.US, "%d KB", (bytes + 512L) / 1_024L)
+            else -> "$bytes B"
+        }
     }
 
     /**

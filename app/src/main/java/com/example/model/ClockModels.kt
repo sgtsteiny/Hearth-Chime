@@ -47,8 +47,8 @@ enum class ClockMelody(
 ) {
     WESTMINSTER(
         displayName = "Westminster",
-        heritageSubtitle = "Classic Parlor · 4 Bells (5·3·2·1)",
-        description = "Authentic 1325 · 3213 · 1235 · 5213 quarters with resonant dual-rod 5+3 hour count chimes.",
+        heritageSubtitle = "Big Ben Cycle · 4 Bells (4·3·2·1)",
+        description = "Authentic Big Ben 5-change quarters (:00 = 3124 · 3213 · 1324 · 4213) with resonant 4-rod hour count chimes.",
         rodCount = 4,
         homeKeyPitchClass = 4 // E
     ),
@@ -155,9 +155,9 @@ object MusicalKeyMath {
     }
 
     fun rodsForMelody(melody: ClockMelody): List<ChimeRodSpec> = when (melody) {
-        // Westminster ordered lowest/longest on left (Rod 5) to highest/shortest on right (Rod 1)
+        // Westminster ordered lowest/longest on left (Rod 4) to highest/shortest on right (Rod 1)
         ClockMelody.WESTMINSTER -> listOf(
-            ChimeRodSpec(midiNote = 59, badgeLabel = "5"), // B3 (lowest)
+            ChimeRodSpec(midiNote = 59, badgeLabel = "4"), // B3 (lowest)
             ChimeRodSpec(midiNote = 64, badgeLabel = "3"), // E4
             ChimeRodSpec(midiNote = 66, badgeLabel = "2"), // F#4
             ChimeRodSpec(midiNote = 68, badgeLabel = "1")  // G#4 (highest)

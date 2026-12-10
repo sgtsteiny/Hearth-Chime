@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Refresh
@@ -40,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -211,15 +213,22 @@ private fun GitHubUpdatesCard(
         else -> palette.textMuted
     }
 
+    val hasDirectApk = updateState is GitHubUpdateState.UpdateAvailable &&
+        updateState.apkDownloadUrl != null
+
     val primaryUrl = when (updateState) {
-        is GitHubUpdateState.UpdateAvailable -> updateState.releaseUrl
+        is GitHubUpdateState.UpdateAvailable -> updateState.apkDownloadUrl ?: updateState.releaseUrl
         is GitHubUpdateState.UpToDate -> updateState.releaseUrl
         is GitHubUpdateState.NoReleasesYet -> GitHubUpdateChecker.REPO_URL
         else -> GitHubUpdateChecker.RELEASES_URL
     }
 
     val primaryButtonLabel = when (updateState) {
-        is GitHubUpdateState.UpdateAvailable -> "Get v${updateState.latestVersion}"
+        is GitHubUpdateState.UpdateAvailable -> if (hasDirectApk) {
+            "Download v${updateState.latestVersion}"
+        } else {
+            "Get v${updateState.latestVersion}"
+        }
         is GitHubUpdateState.NoReleasesYet -> stringResource(R.string.action_open_github_repo)
         else -> stringResource(R.string.action_open_github_releases)
     }
@@ -314,7 +323,7 @@ private fun GitHubUpdatesCard(
 
             when (updateState) {
                 is GitHubUpdateState.UpdateAvailable -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val dateSuffix = if (updateState.publishedDate.isNotEmpty()) {
                             " · ${updateState.publishedDate}"
                         } else ""
@@ -334,10 +343,45 @@ private fun GitHubUpdatesCard(
                             )
                         } else {
                             Text(
-                                text = "A newer signed APK release is ready to download from GitHub Releases.",
+                                text = "A newer signed APK release is ready for direct download.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textMuted
                             )
+                        }
+                        val formattedSize = remember(updateState.apkSizeBytes) {
+                            GitHubUpdateChecker.formatApkSize(updateState.apkSizeBytes)
+                        }
+                        if (updateState.apkDownloadUrl != null && (updateState.apkFileName != null || formattedSize != null)) {
+                            val apkSummary = listOfNotNull(
+                                updateState.apkFileName,
+                                formattedSize
+                            ).joinToString(" · ")
+                            Surface(
+                                color = palette.surfaceElevated,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, palette.hairline),
+                                modifier = Modifier.testTag("github_apk_info_label")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = null,
+                                        tint = palette.accentBright,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = apkSummary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -456,7 +500,11 @@ private fun GitHubUpdatesCard(
                         .testTag("github_open_releases_button")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        imageVector = if (hasDirectApk) {
+                            Icons.Filled.Download
+                        } else {
+                            Icons.AutoMirrored.Filled.OpenInNew
+                        },
                         contentDescription = null,
                         modifier = Modifier.size(17.dp)
                     )
@@ -466,6 +514,31 @@ private fun GitHubUpdatesCard(
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (updateState is GitHubUpdateState.UpdateAvailable && hasDirectApk) {
+                val releaseNotesCd = stringResource(R.string.cd_view_release_notes)
+                TextButton(
+                    onClick = { onOpenGitHubUrl(updateState.releaseUrl) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = palette.accentBright),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = releaseNotesCd }
+                        .testTag("github_view_release_notes_link")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_view_release_notes),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }

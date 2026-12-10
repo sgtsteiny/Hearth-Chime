@@ -26,6 +26,7 @@ enum class BellTimbre {
  */
 data class BellStrikeEvent(
     val frequenciesHz: List<Double>,
+    val frequencyWeights: List<Double>? = null,
     val startMs: Long,
     val durationMs: Long,
     val amplitude: Float,
@@ -43,6 +44,7 @@ data class BellStrikeEvent(
 object MelodyLibrary {
 
     // Musical pitch reference frequencies (Hz) in warm grandfather clock register
+    private const val E3 = 164.81
     private const val B3 = 246.94
     private const val C4 = 261.63
     private const val CS4 = 277.18
@@ -60,8 +62,9 @@ object MelodyLibrary {
     private const val E5 = 659.25
 
     // Deep resonant grandfather clock hour-strike rod chords
-    // Westminster hour count plays BOTH Rod 5 (B3, lowest) and Rod 3 (E4, tonic) together
-    private val WESTMINSTER_HOUR_DUAL_RODS = listOf(B3, E4)
+    // Westminster hour count plays ALL FOUR chime rods (5=B3, 3=E4, 2=F#4, 1=G#4) anchored by warm E3 bass resonance
+    private val WESTMINSTER_HOUR_FOUR_RODS = listOf(E3, B3, E4, FS4, GS4)
+    private val WESTMINSTER_HOUR_WEIGHTS = listOf(1.05, 0.94, 0.92, 0.56, 0.78)
     private val SIMPLE_GONG_CHORD = listOf(164.81, 246.94, 329.63)       // E3 + B3 + E4
     private val BRIGHT_HOUR_CHORD = listOf(174.61, 261.63, 349.23)       // F3 + C4 + F4
     private val C_MAJOR_HOUR_CHORD = listOf(130.81, 196.00, 261.63)      // C3 + G3 + C4
@@ -363,26 +366,28 @@ object MelodyLibrary {
             val count = hour12.coerceIn(1, 12)
             val isWestminster = (melody == ClockMelody.WESTMINSTER)
             val strikeChord = when (melody) {
-                ClockMelody.WESTMINSTER -> WESTMINSTER_HOUR_DUAL_RODS // Rods 5 (B3) + 3 (E4) together
+                ClockMelody.WESTMINSTER -> WESTMINSTER_HOUR_FOUR_RODS // All 4 rods (5, 3, 2, 1) + warm E3 bass
                 ClockMelody.CANTERBURY -> CANTERBURY_HOUR_CHORD
                 ClockMelody.AVE_MARIA, ClockMelody.WINCHESTER -> C_MAJOR_HOUR_CHORD
                 ClockMelody.WHITTINGTON, ClockMelody.ST_MICHAEL -> BRIGHT_HOUR_CHORD
                 ClockMelody.BIM_BAM -> BIM_BAM_HOUR_CHORD
                 else -> SIMPLE_GONG_CHORD
             }
-            val strikeRodIndices = if (isWestminster) listOf(0, 1) else listOf(0)
+            val strikeWeights = if (isWestminster) WESTMINSTER_HOUR_WEIGHTS else null
+            val strikeRodIndices = if (isWestminster) listOf(0, 1, 2, 3) else listOf(0)
             val strikeIntervalMs = 1580L
             for (i in 1..count) {
                 val isFinal = i == count
                 rawEvents.add(
                     BellStrikeEvent(
                         frequenciesHz = strikeChord,
+                        frequencyWeights = strikeWeights,
                         startMs = cursorMs + (i - 1) * strikeIntervalMs,
                         durationMs = if (isFinal) 4200L else 3000L,
                         amplitude = if (isFinal) 1.0f else 0.92f,
                         rodIndex = 0,
                         rodIndices = strikeRodIndices,
-                        stereoPan = if (isWestminster) -0.14f else 0f,
+                        stereoPan = 0f,
                         timbre = BellTimbre.HOUR_GONG,
                         isHourStrike = true,
                         strikeNumber = i
@@ -394,27 +399,31 @@ object MelodyLibrary {
     }
 
     // -------------------------------------------------------------------------
-    // 1. Westminster Quarters — Exact 1325 · 3213 · 1235 · 5213 Parlor Cadence
-    //    Bell numbering (1 highest .. 5 lowest):
-    //      1 = G#4 (rod 3), 2 = F#4 (rod 2), 3 = E4 (rod 1), 5 = B3 (rod 0)
-    //    Hour count chimes strike BOTH 5 (B3) and 3 (E4) together!
+    // 1. Westminster Quarters — Authentic Historic Big Ben 5-Change Cycle (E Major)
+    //    Bell numbering (1 highest .. 4 lowest):
+    //      1 = G#4 (rod 3), 2 = F#4 (rod 2), 3 = E4 (rod 1), 4 = B3 (rod 0)
+    //    5 Canonical Changes:
+    //      c1: 1234 | c2: 3124 | c3: 3213 | c4: 1324 | c5: 4213
+    //    Quarters: :15 = c1 | :30 = c2,c3 | :45 = c4,c5,c1 | :00 = c2,c3,c4,c5
+    //    Hour count chimes strike ALL FOUR rods (4, 3, 2, 1) + warm E3 bass!
     // -------------------------------------------------------------------------
     private fun buildWestminster(quarter: ChimeQuarter): List<BellStrikeEvent> {
         val bell1 = GS4 to 3 // Highest
         val bell2 = FS4 to 2
         val bell3 = E4 to 1  // Tonic
-        val bell5 = B3 to 0  // Lowest
+        val bell4 = B3 to 0  // Lowest
 
-        val p1 = listOf(bell1, bell3, bell2, bell5) // 1 3 2 5
-        val p2 = listOf(bell3, bell2, bell1, bell3) // 3 2 1 3
-        val p3 = listOf(bell1, bell2, bell3, bell5) // 1 2 3 5
-        val p4 = listOf(bell5, bell2, bell1, bell3) // 5 2 1 3
+        val c1 = listOf(bell1, bell2, bell3, bell4) // 1 2 3 4 (G#4 - F#4 - E4 - B3)
+        val c2 = listOf(bell3, bell1, bell2, bell4) // 3 1 2 4 (E4  - G#4 - F#4 - B3)
+        val c3 = listOf(bell3, bell2, bell1, bell3) // 3 2 1 3 (E4  - F#4 - G#4 - E4)
+        val c4 = listOf(bell1, bell3, bell2, bell4) // 1 3 2 4 (G#4 - E4  - F#4 - B3)
+        val c5 = listOf(bell4, bell2, bell1, bell3) // 4 2 1 3 (B3  - F#4 - G#4 - E4)
 
         val phrases = when (quarter) {
-            ChimeQuarter.QUARTER_PAST -> listOf(p1)
-            ChimeQuarter.HALF_PAST -> listOf(p1, p2)
-            ChimeQuarter.QUARTER_TO -> listOf(p1, p2, p3)
-            ChimeQuarter.ON_THE_HOUR -> listOf(p1, p2, p3, p4)
+            ChimeQuarter.QUARTER_PAST -> listOf(c1)
+            ChimeQuarter.HALF_PAST -> listOf(c2, c3)
+            ChimeQuarter.QUARTER_TO -> listOf(c4, c5, c1)
+            ChimeQuarter.ON_THE_HOUR -> listOf(c2, c3, c4, c5)
         }
 
         val events = mutableListOf<BellStrikeEvent>()

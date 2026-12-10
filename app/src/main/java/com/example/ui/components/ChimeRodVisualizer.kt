@@ -46,7 +46,7 @@ import com.example.ui.theme.HearthTheme
 
 /**
  * Interactive row of hanging tubular chime rods with live transposed musical note labels.
- * Supports simultaneous multi-rod illumination (e.g. Westminster dual-rod 5+3 hour strikes)
+ * Supports simultaneous multi-rod illumination (e.g. Westminster 4-rod hour strikes)
  * and direct tapping on any rod to ring its individual bell.
  */
 @Composable

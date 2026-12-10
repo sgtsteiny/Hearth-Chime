@@ -15,9 +15,22 @@ data class ChangelogEntry(
 object ChangelogRepository {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionName = "5.3.1",
+            buildNumber = 10,
+            releaseTag = "Current",
+            headline = "Authentic Big Ben Cycle, 4-Rod Hour Chimes, Distinct Voices & Compact Melody List",
+            changes = listOf(
+                "Updated Westminster Quarters to the authentic Big Ben 5-change cycle (:15 = 1234, :30 = 3124 · 3213, :45 = 1324 · 4213 · 1234, :00 = 3124 · 3213 · 1324 · 4213).",
+                "Upgraded Westminster hour count strikes to ring all four chime rods together with a warm low bass resonance while illuminating all four rods in the Chime Rod Visualizer.",
+                "Re-voiced Brass Tubular and Steel Rod so they sound unmistakably different—Brass Tubular now rings with a velvety felt hammer, rich sub-octave hollow hum, and long sustain, while Steel Rod delivers a crisp leather-hammer snap with sparkling high partials and brisk dry decay.",
+                "Moved the 10-melody library beneath the Instrument, Key & Speed card and compressed it into a sleek expandable list that displays your currently selected chime when collapsed.",
+                "Upgraded the GitHub Updates button to start a direct one-tap signed APK download via the browser when a new release is ready, showing the APK file size and a secondary View release notes link."
+            )
+        ),
+        ChangelogEntry(
             versionName = "5.3",
             buildNumber = 9,
-            releaseTag = "Current",
+            releaseTag = "Release",
             headline = "Authentic Westminster Cadence, Real Chime Voices, Working Boost & Musical Key",
             changes = listOf(
                 "Corrected Westminster Quarters to the exact 1325 · 3213 · 1235 · 5213 sequence (1 highest, 5 lowest) with dual-rod 5+3 hour count chimes that illuminate both rods simultaneously.",

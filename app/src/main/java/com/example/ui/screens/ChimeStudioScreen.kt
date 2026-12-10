@@ -1,7 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
@@ -40,12 +49,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.ChimeQuarter
 import com.example.model.ChimeVoiceStyle
@@ -93,6 +107,7 @@ fun ChimeStudioScreen(
     }
     var localChimeVolume by remember(settings.volume) { mutableFloatStateOf(settings.volume) }
     var localTickVolume by remember(settings.tickTockVolume) { mutableFloatStateOf(settings.tickTockVolume) }
+    var isMelodiesExpanded by rememberSaveable { mutableStateOf(false) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -233,79 +248,7 @@ fun ChimeStudioScreen(
                 }
             }
 
-            // 2. Heritage Melody Selector (10 Classics)
-            item {
-                Text(
-                    text = "Classic Clock Chimes (${ClockMelody.entries.size})",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary
-                )
-            }
-
-            items(ClockMelody.entries.size) { index ->
-                val melody = ClockMelody.entries[index]
-                val isSelected = melody == settings.selectedMelody
-                val borderColor by animateColorAsState(
-                    targetValue = if (isSelected) palette.accent else palette.hairline,
-                    label = "melody_border"
-                )
-
-                Surface(
-                    onClick = { onSelectMelody(melody) },
-                    color = if (isSelected) palette.surfaceElevated else palette.surface,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("melody_card_${melody.name.lowercase()}")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.MusicNote,
-                            contentDescription = null,
-                            tint = if (isSelected) palette.accentBright else palette.accentDeep,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = melody.displayName,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = if (isSelected) palette.accentBright else palette.textPrimary
-                            )
-                            Text(
-                                text = melody.heritageSubtitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = palette.accent.copy(alpha = 0.9f)
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = melody.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.textMuted
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(
-                            onClick = { onSelectMelody(melody) },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Audition ${melody.displayName}",
-                                tint = palette.accentBright
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3. Pitch, Speed, Volume, Chime Boost & Room Acoustics Card
+            // 2. Pitch, Speed, Volume, Chime Boost & Room Acoustics Card
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = palette.surface),
@@ -615,6 +558,167 @@ fun ChimeStudioScreen(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = if (selected) palette.onAccent else palette.textMuted
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Expandable Classic Clock Chimes Selector (10 Classics)
+            item {
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (isMelodiesExpanded) 180f else 0f,
+                    label = "melodies_chevron_rotation"
+                )
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = palette.surface),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isMelodiesExpanded) palette.accent.copy(alpha = 0.55f) else palette.hairline
+                    ),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 64.dp)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = if (isMelodiesExpanded) {
+                                        "Collapse clock melodies"
+                                    } else {
+                                        "Expand clock melodies"
+                                    }
+                                ) {
+                                    isMelodiesExpanded = !isMelodiesExpanded
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("melodies_expand_header"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MusicNote,
+                                contentDescription = null,
+                                tint = palette.accentBright,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Classic Clock Chimes",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "${settings.selectedMelody.displayName} · ${settings.selectedMelody.heritageSubtitle}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.accentBright.copy(alpha = 0.92f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                color = palette.surfaceElevated,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, palette.hairline)
+                            ) {
+                                Text(
+                                    text = "${ClockMelody.entries.size} Chimes",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textMuted,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Filled.ExpandMore,
+                                contentDescription = if (isMelodiesExpanded) "Collapse melodies" else "Expand melodies",
+                                tint = palette.accentBright,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .rotate(chevronRotation)
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = isMelodiesExpanded,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                HorizontalDivider(
+                                    color = palette.hairline,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                                ClockMelody.entries.forEach { melody ->
+                                    val isSelected = melody == settings.selectedMelody
+                                    val borderColor by animateColorAsState(
+                                        targetValue = if (isSelected) palette.accent else palette.hairline,
+                                        label = "melody_border_${melody.name}"
+                                    )
+
+                                    Surface(
+                                        onClick = { onSelectMelody(melody) },
+                                        color = if (isSelected) palette.surfaceElevated else palette.surface.copy(alpha = 0.65f),
+                                        shape = RoundedCornerShape(16.dp),
+                                        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("melody_card_${melody.name.lowercase()}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.MusicNote,
+                                                contentDescription = null,
+                                                tint = if (isSelected) palette.accentBright else palette.accentDeep,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = melody.displayName,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    color = if (isSelected) palette.accentBright else palette.textPrimary
+                                                )
+                                                Text(
+                                                    text = melody.heritageSubtitle,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = palette.accent.copy(alpha = 0.9f)
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = melody.description,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = palette.textMuted
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            IconButton(
+                                                onClick = { onSelectMelody(melody) },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.PlayArrow,
+                                                    contentDescription = "Audition ${melody.displayName}",
+                                                    tint = palette.accentBright
+                                                )
+                                            }
                                         }
                                     }
                                 }

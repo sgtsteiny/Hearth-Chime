@@ -60,7 +60,7 @@ import kotlin.math.tanh
 object ChimeAudioEngine {
 
     private const val SAMPLE_RATE = 48000
-    private const val RENDER_CACHE_VERSION = "v7"
+    private const val RENDER_CACHE_VERSION = "v8"
     private const val MAX_CACHED_WAVS = 16
 
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -797,9 +797,9 @@ object ChimeAudioEngine {
 
         val pitchRatio = 2.0.pow(pitchSemitones.toDouble() / 12.0)
         val styleDecayFactor = when (voiceStyle) {
-            ChimeVoiceStyle.BRASS_TUBULAR -> 1.0
-            ChimeVoiceStyle.STEEL_ROD -> 0.84
-            ChimeVoiceStyle.BRONZE_TOWER -> 1.24
+            ChimeVoiceStyle.BRASS_TUBULAR -> 1.18
+            ChimeVoiceStyle.STEEL_ROD -> 0.68
+            ChimeVoiceStyle.BRONZE_TOWER -> 1.26
         }
         val decayScale = acoustics.decayMultiplier.toDouble() * styleDecayFactor
         val warmth = acoustics.warmthBlend.toDouble()
@@ -993,34 +993,32 @@ object ChimeAudioEngine {
 
                     when (voiceStyle) {
                         ChimeVoiceStyle.BRASS_TUBULAR -> {
-                            // Warm tall grandfather clock: felt/leather hammer + spun-brass tubular resonance + mahogany case
-                            val attackInt = ((if (isGong) 0.0055 else 0.0042) * SAMPLE_RATE).toInt().coerceAtLeast(1)
-                            for (baseFreq in event.frequenciesHz) {
+                            // Deep, velvety tall grandfather clock brass tubes:
+                            // Soft cushioned felt hammer (~11ms), prominent hollow sub-octave hum (0.5x),
+                            // mellow rolled-off upper harmonics (no sharp metallic glare), lush golden sustain.
+                            val attackInt = ((if (isGong) 0.014 else 0.011) * SAMPLE_RATE).toInt().coerceAtLeast(1)
+                            event.frequenciesHz.forEachIndexed { freqIdx, baseFreq ->
+                                val noteWeight = event.frequencyWeights?.getOrNull(freqIdx) ?: 1.0
+                                val noteAmp = amp * noteWeight
                                 val f0 = baseFreq * pitchRatio
                                 val wHum = 2.0 * PI * (f0 * 0.50) / SAMPLE_RATE
                                 val w1a = 2.0 * PI * f0 / SAMPLE_RATE
-                                val w1b = 2.0 * PI * (f0 * 1.00055) / SAMPLE_RATE // Dual-mode cylindrical tube warmth
-                                val w2 = 2.0 * PI * (f0 * 2.0016) / SAMPLE_RATE
-                                val w3 = 2.0 * PI * (f0 * 3.0042) / SAMPLE_RATE
-                                val w4 = 2.0 * PI * (f0 * 3.997) / SAMPLE_RATE
-                                val wTubePing = 2.0 * PI * (f0 * 5.42) / SAMPLE_RATE // Characteristic brief brass tube ring
-                                val wMallet = 2.0 * PI * (f0 * 1.48).coerceIn(220.0, 950.0) / SAMPLE_RATE
+                                val w1b = 2.0 * PI * (f0 * 1.0005) / SAMPLE_RATE // Warm cylindrical tube glow
+                                val w2 = 2.0 * PI * (f0 * 2.0012) / SAMPLE_RATE
+                                val w3 = 2.0 * PI * (f0 * 3.0030) / SAMPLE_RATE
+                                val wFeltThump = 2.0 * PI * (f0 * 0.78).coerceIn(135.0, 420.0) / SAMPLE_RATE
 
-                                val dHum = (if (isGong) 0.78 else 0.96) / decayScale
-                                val d1 = (if (isGong) 0.88 else 1.12) / decayScale
-                                val d2 = (if (isGong) 1.55 else 1.85) / decayScale
-                                val d3 = (if (isGong) 2.85 else 3.45) / decayScale
-                                val d4 = 5.8 / decayScale
-                                val dPing = 13.5  // ~75ms sparkling brass tube onset
-                                val dMallet = 42.0 // ~24ms soft felt/leather hammer thump
+                                val dHum = (if (isGong) 0.62 else 0.78) / decayScale
+                                val d1 = (if (isGong) 0.78 else 0.98) / decayScale
+                                val d2 = (if (isGong) 1.95 else 2.35) / decayScale
+                                val d3 = (if (isGong) 4.40 else 5.20) / decayScale
+                                val dThump = 34.0 // Soft felt-mallet wooden cabinet thump (~29ms)
 
-                                val humW = ((if (isGong) 0.28 else 0.16) + warmth * 0.06) * subBassTrim
-                                val p1W = 0.78
-                                val p2W = (if (isGong) 0.36 else 0.38) * octaveBoost
-                                val p3W = (if (isGong) 0.18 else 0.21) * twelfthBoost
-                                val p4W = 0.095 * octaveBoost
-                                val pingW = 0.14
-                                val malletW = 0.13
+                                val humW = ((if (isGong) 0.44 else 0.34) + warmth * 0.08) * subBassTrim
+                                val p1W = 0.84
+                                val p2W = (if (isGong) 0.21 else 0.23) * octaveBoost
+                                val p3W = (if (isGong) 0.07 else 0.085) * twelfthBoost
+                                val thumpW = 0.16
 
                                 for (s in startSample until endSample) {
                                     val i = s - startSample
@@ -1035,20 +1033,17 @@ object ChimeAudioEngine {
                                         0.5 * (1.0 + cos(PI * r))
                                     } else 1.0
 
-                                    val fundamental = (0.64 * sin(w1a * i) + 0.36 * sin(w1b * i)) * exp(-t * d1)
-                                    val strikeTransient =
-                                        (pingW * sin(wTubePing * i) * exp(-t * dPing) +
-                                            malletW * sin(wMallet * i) * exp(-t * dMallet))
+                                    val fundamental = (0.62 * sin(w1a * i) + 0.38 * sin(w1b * i)) * exp(-t * d1)
+                                    val feltThump = thumpW * sin(wFeltThump * i) * exp(-t * dThump)
 
                                     val tone =
                                         humW * sin(wHum * i) * exp(-t * dHum) +
                                         p1W * fundamental +
                                         p2W * sin(w2 * i) * exp(-t * d2) +
                                         p3W * sin(w3 * i) * exp(-t * d3) +
-                                        p4W * sin(w4 * i) * exp(-t * d4) +
-                                        strikeTransient
+                                        feltThump
 
-                                    val sample = tone * attackEnv * releaseEnv * amp
+                                    val sample = tone * attackEnv * releaseEnv * noteAmp
                                     dryLeft[s] += sample * panL
                                     dryRight[s] += sample * panR
                                 }
@@ -1056,34 +1051,35 @@ object ChimeAudioEngine {
                         }
 
                         ChimeVoiceStyle.STEEL_ROD -> {
-                            // Crisp Hermle / Howard Miller mantel clock: hard leather hammer + tempered steel chime rods
-                            val attackInt = ((if (isGong) 0.0032 else 0.0022) * SAMPLE_RATE).toInt().coerceAtLeast(1)
-                            for (baseFreq in event.frequenciesHz) {
+                            // Bright, crisp, silvery Hermle / Howard Miller mantel clock steel rods:
+                            // Ultra-fast hard-leather snap (~1.2ms), ZERO sub-octave boom, prominent glassy
+                            // 2x/3x/4x harmonics + shimmering 2.756x/6.27x steel-bar modes & nimble dry decay.
+                            val attackInt = ((if (isGong) 0.0018 else 0.0012) * SAMPLE_RATE).toInt().coerceAtLeast(1)
+                            event.frequenciesHz.forEachIndexed { freqIdx, baseFreq ->
+                                val noteWeight = event.frequencyWeights?.getOrNull(freqIdx) ?: 1.0
+                                val noteAmp = amp * noteWeight
                                 val f0 = baseFreq * pitchRatio
-                                val wHum = 2.0 * PI * (f0 * 0.50) / SAMPLE_RATE
                                 val w1 = 2.0 * PI * f0 / SAMPLE_RATE
-                                val w2 = 2.0 * PI * (f0 * 2.0032) / SAMPLE_RATE
-                                val w3 = 2.0 * PI * (f0 * 3.0085) / SAMPLE_RATE
-                                val w4 = 2.0 * PI * (f0 * 4.014) / SAMPLE_RATE
-                                // Elastic fixed-free steel rod metallic strike modes (brief crisp "ping-ring!")
+                                val w2 = 2.0 * PI * (f0 * 2.0035) / SAMPLE_RATE
+                                val w3 = 2.0 * PI * (f0 * 3.0092) / SAMPLE_RATE
+                                val w4 = 2.0 * PI * (f0 * 4.0165) / SAMPLE_RATE
+                                // Elastic fixed-free tempered steel rod partials (distinctive glassy chime sparkle)
                                 val wRodModeA = 2.0 * PI * (f0 * 2.756) / SAMPLE_RATE
-                                val wRodModeB = 2.0 * PI * (f0 * 5.404) / SAMPLE_RATE
-                                val wHammer = 2.0 * PI * (f0 * 1.82).coerceIn(380.0, 1400.0) / SAMPLE_RATE
+                                val wRodModeB = 2.0 * PI * (f0 * 6.270) / SAMPLE_RATE
+                                val wHammerSnap = 2.0 * PI * (f0 * 1.88).coerceIn(520.0, 1850.0) / SAMPLE_RATE
 
-                                val dHum = (if (isGong) 1.05 else 1.35) / decayScale
-                                val d1 = (if (isGong) 1.02 else 1.30) / decayScale
-                                val d2 = (if (isGong) 1.65 else 2.05) / decayScale
-                                val d3 = (if (isGong) 2.90 else 3.55) / decayScale
-                                val d4 = 5.4 / decayScale
-                                val dModeA = 16.0  // Fast-fading metallic rod chime transient (~65ms)
-                                val dModeB = 26.0  // Crisp steel hammer ping (~38ms)
-                                val dHammer = 65.0 // Tactile leather-on-steel tap (~15ms)
+                                val d1 = (if (isGong) 1.18 else 1.48) / decayScale
+                                val d2 = (if (isGong) 1.38 else 1.72) / decayScale
+                                val d3 = (if (isGong) 2.25 else 2.75) / decayScale
+                                val d4 = (if (isGong) 3.60 else 4.20) / decayScale
+                                val dModeA = 9.5   // Audible ~105ms steel-rod metallic chime bloom
+                                val dModeB = 14.5  // Crisp glassy upper steel-bar ping (~70ms)
+                                val dSnap = 72.0   // Snappy hard-leather-on-steel click (~14ms)
 
-                                val humW = (if (isGong) 0.16 else 0.07) * subBassTrim
-                                val p1W = 0.72
-                                val p2W = (if (isGong) 0.42 else 0.46) * octaveBoost
-                                val p3W = (if (isGong) 0.24 else 0.28) * twelfthBoost
-                                val p4W = 0.12 * octaveBoost
+                                val p1W = 0.54
+                                val p2W = (if (isGong) 0.52 else 0.58) * octaveBoost
+                                val p3W = (if (isGong) 0.34 else 0.40) * twelfthBoost
+                                val p4W = 0.22 * octaveBoost
 
                                 for (s in startSample until endSample) {
                                     val i = s - startSample
@@ -1098,20 +1094,19 @@ object ChimeAudioEngine {
                                         0.5 * (1.0 + cos(PI * r))
                                     } else 1.0
 
-                                    val rodSparkle =
-                                        0.15 * sin(wRodModeA * i) * exp(-t * dModeA) +
-                                        0.16 * sin(wRodModeB * i) * exp(-t * dModeB) +
-                                        0.14 * sin(wHammer * i) * exp(-t * dHammer)
+                                    val steelSparkle =
+                                        0.20 * sin(wRodModeA * i) * exp(-t * dModeA) +
+                                        0.18 * sin(wRodModeB * i) * exp(-t * dModeB) +
+                                        0.16 * sin(wHammerSnap * i) * exp(-t * dSnap)
 
                                     val tone =
-                                        humW * sin(wHum * i) * exp(-t * dHum) +
                                         p1W * sin(w1 * i) * exp(-t * d1) +
                                         p2W * sin(w2 * i) * exp(-t * d2) +
                                         p3W * sin(w3 * i) * exp(-t * d3) +
                                         p4W * sin(w4 * i) * exp(-t * d4) +
-                                        rodSparkle
+                                        steelSparkle
 
-                                    val sample = tone * attackEnv * releaseEnv * amp
+                                    val sample = tone * attackEnv * releaseEnv * noteAmp
                                     dryLeft[s] += sample * panL
                                     dryRight[s] += sample * panR
                                 }
@@ -1121,7 +1116,9 @@ object ChimeAudioEngine {
                         ChimeVoiceStyle.BRONZE_TOWER -> {
                             // Deep cast-bronze cathedral bell tower: rich hum, noble minor-third tierce & lush belfry ring
                             val attackInt = ((if (isGong) 0.0068 else 0.0050) * SAMPLE_RATE).toInt().coerceAtLeast(1)
-                            for (baseFreq in event.frequenciesHz) {
+                            event.frequenciesHz.forEachIndexed { freqIdx, baseFreq ->
+                                val noteWeight = event.frequencyWeights?.getOrNull(freqIdx) ?: 1.0
+                                val noteAmp = amp * noteWeight
                                 val f0 = baseFreq * pitchRatio
                                 val wHum = 2.0 * PI * (f0 * 0.50) / SAMPLE_RATE
                                 val w1a = 2.0 * PI * f0 / SAMPLE_RATE
@@ -1132,18 +1129,18 @@ object ChimeAudioEngine {
                                 val wSuper = 2.0 * PI * (f0 * 3.006) / SAMPLE_RATE
                                 val wClapper = 2.0 * PI * (f0 * 4.18) / SAMPLE_RATE
 
-                                val dHum = (if (isGong) 0.62 else 0.78) / decayScale
-                                val d1 = (if (isGong) 0.74 else 0.94) / decayScale
-                                val dTierce = (if (isGong) 1.65 else 2.15) / decayScale
-                                val dQuint = (if (isGong) 1.85 else 2.35) / decayScale
+                                val dHum = (if (isGong) 0.60 else 0.76) / decayScale
+                                val d1 = (if (isGong) 0.72 else 0.92) / decayScale
+                                val dTierce = (if (isGong) 1.55 else 2.05) / decayScale
+                                val dQuint = (if (isGong) 1.80 else 2.30) / decayScale
                                 val dNominal = (if (isGong) 1.45 else 1.80) / decayScale
                                 val dSuper = 3.6 / decayScale
                                 val dClapper = 22.0 // Heavy iron clapper metallic clang (~45ms)
 
-                                val humW = ((if (isGong) 0.34 else 0.24) + warmth * 0.06) * subBassTrim
+                                val humW = ((if (isGong) 0.36 else 0.25) + warmth * 0.06) * subBassTrim
                                 val p1W = 0.72
-                                val tierceW = if (isGong) 0.14 else 0.15
-                                val quintW = 0.14
+                                val tierceW = if (isGong) 0.16 else 0.18
+                                val quintW = 0.15
                                 val nomW = (if (isGong) 0.36 else 0.38) * octaveBoost
                                 val superW = 0.18 * twelfthBoost
 
@@ -1173,7 +1170,7 @@ object ChimeAudioEngine {
                                         superW * sin(wSuper * i) * exp(-t * dSuper) +
                                         clapper
 
-                                    val sample = tone * attackEnv * releaseEnv * belfrySwell * amp
+                                    val sample = tone * attackEnv * releaseEnv * belfrySwell * noteAmp
                                     dryLeft[s] += sample * panL
                                     dryRight[s] += sample * panR
                                 }
@@ -1194,7 +1191,11 @@ object ChimeAudioEngine {
         val tapL2 = (0.067 * SAMPLE_RATE).toInt()
         val tapR1 = (0.037 * SAMPLE_RATE).toInt()
         val tapR2 = (0.074 * SAMPLE_RATE).toInt()
-        val roomScale = if (voiceStyle == ChimeVoiceStyle.BRONZE_TOWER) 1.25 else 1.0
+        val roomScale = when (voiceStyle) {
+            ChimeVoiceStyle.BRASS_TUBULAR -> 1.15
+            ChimeVoiceStyle.STEEL_ROD -> 0.65
+            ChimeVoiceStyle.BRONZE_TOWER -> 1.30
+        }
         val g1 = warmth * 0.14 * roomScale
         val g2 = warmth * 0.08 * roomScale
 
